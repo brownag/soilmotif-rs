@@ -53,8 +53,9 @@ def mass_to_depth(m, bounds_z, dm, eps=0.0):
     tops, bottoms, dm = _horizons(bounds_z, dm)
     thickness = bottoms - tops
     m = np.asarray(m, dtype=np.float64)
-    mass_tops = np.concatenate(([0.0], np.cumsum(dm)[:-1]))
-    mass_max = np.sum(dm)
+    cumulative_mass = np.concatenate(([0.0], np.cumsum(dm)))
+    mass_tops = cumulative_mass[:-1]
+    mass_max = cumulative_mass[-1]
     m_clamped = np.clip(m, 0.0, mass_max)
     positive = dm > eps
     safe_dm = np.where(positive, dm, 1.0)

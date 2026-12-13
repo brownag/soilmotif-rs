@@ -65,6 +65,13 @@ def test_all_rock_all_padding_and_shallow_bedrock_are_finite():
         assert np.all(np.isfinite(mapped_depth))
 
 
+def test_empty_horizon_profile_maps_to_zero():
+    bounds = np.empty((0, 2), dtype=np.float64)
+    dm = np.empty(0, dtype=np.float64)
+    np.testing.assert_array_equal(depth_to_mass([0, 1], bounds, dm), [0, 0])
+    np.testing.assert_array_equal(mass_to_depth([0, 1], bounds, dm), [0, 0])
+
+
 def test_golden_current(tmp_path):
     generated = write_golden("mapping", _golden_cases(), path=tmp_path / "mapping.json")
     assert generated == load_golden("mapping")
