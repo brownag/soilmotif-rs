@@ -1,0 +1,172 @@
+{
+  "module": "mapping",
+  "generated_by": "soilmotif_ref.mapping",
+  "cases": [
+    {
+      "name": "rock_layer_depth_mass",
+      "spec_ref": "SPEC.md:108",
+      "function": "depth_to_mass",
+      "inputs": {
+        "z": [
+          0,
+          10,
+          20,
+          25,
+          30,
+          60,
+          70
+        ],
+        "bounds_z": [
+          [
+            0,
+            10
+          ],
+          [
+            10,
+            20
+          ],
+          [
+            20,
+            30
+          ],
+          [
+            30,
+            40
+          ],
+          [
+            40,
+            50
+          ],
+          [
+            50,
+            60
+          ],
+          [
+            60,
+            60
+          ]
+        ],
+        "dm": [
+          12,
+          12,
+          0,
+          15,
+          15,
+          15,
+          0
+        ]
+      },
+      "expected": [
+        0,
+        12,
+        24,
+        24,
+        24,
+        69,
+        69
+      ],
+      "rtol": 1e-12,
+      "atol": 0.0
+    },
+    {
+      "name": "rock_layer_mass_depth",
+      "spec_ref": "SPEC.md:108",
+      "function": "mass_to_depth",
+      "inputs": {
+        "m": [
+          0,
+          12,
+          24,
+          24.01,
+          39,
+          69,
+          70
+        ],
+        "bounds_z": [
+          [
+            0,
+            10
+          ],
+          [
+            10,
+            20
+          ],
+          [
+            20,
+            30
+          ],
+          [
+            30,
+            40
+          ],
+          [
+            40,
+            50
+          ],
+          [
+            50,
+            60
+          ],
+          [
+            60,
+            60
+          ]
+        ],
+        "dm": [
+          12,
+          12,
+          0,
+          15,
+          15,
+          15,
+          0
+        ]
+      },
+      "expected": [
+        0,
+        10,
+        20,
+        30.006666666666668,
+        40,
+        60,
+        60
+      ],
+      "rtol": 1e-12,
+      "atol": 0.0
+    },
+    {
+      "name": "horizon_mass_units",
+      "spec_ref": "SPEC.md:105",
+      "function": "horizon_mass",
+      "inputs": {
+        "tops": [
+          0,
+          10,
+          20
+        ],
+        "bottoms": [
+          10,
+          20,
+          30
+        ],
+        "bd": [
+          1.2,
+          1.2,
+          1.5
+        ],
+        "rf": [
+          0,
+          0,
+          1
+        ]
+      },
+      "expected": [
+        12,
+        12,
+        0
+      ],
+      "rtol": 1e-12,
+      "atol": 0.0
+    }
+  ]
+}
