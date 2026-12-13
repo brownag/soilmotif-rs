@@ -21,6 +21,15 @@ pub enum ClampPolicy {
     ClampEval { vlow: f32, vhigh: f32 },
 }
 
+/// Scalar spline fitting and evaluation.
+pub mod spline;
+
+/// Scalar depth-to-mass and mass-to-depth coordinate mapping.
+pub mod mapping;
+
+/// Scalar soil-carbon stock integration.
+pub mod integrate;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
@@ -40,6 +49,12 @@ mod tests {
 
         assert_eq!(coeffs.c2, 3.0);
         assert_eq!(fidelity, SplineFidelity::Unweighted);
-        assert_eq!(clamp, ClampPolicy::ClampEval { vlow: 0.0, vhigh: 1.0 });
+        assert_eq!(
+            clamp,
+            ClampPolicy::ClampEval {
+                vlow: 0.0,
+                vhigh: 1.0
+            }
+        );
     }
 }
