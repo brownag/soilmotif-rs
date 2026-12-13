@@ -254,7 +254,7 @@ fn gl3(left: f64, right: f64, integrand: impl Fn(f64) -> f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{gl3, gl4};
+    use super::gl4;
 
     #[test]
     fn gl4_integrates_monomials_through_degree_seven() {
