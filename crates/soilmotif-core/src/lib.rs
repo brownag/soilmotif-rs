@@ -45,6 +45,12 @@ pub mod shape_curves;
 /// Allocation-free monotone and restricted cubic spline evaluation and depth derivatives.
 pub mod shape_splines;
 
+/// Orthonormal three-part Helmert isometric log-ratio transform and its softmax inverse.
+pub mod ilr;
+
+/// Linear fPCA definite integrals from tabulated basis antiderivatives.
+pub mod fpca;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
