@@ -30,6 +30,9 @@ pub mod mapping;
 /// Scalar soil-carbon stock integration.
 pub mod integrate;
 
+/// Scalar sigmoid-staircase motif evaluation and integration.
+pub mod motif;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
