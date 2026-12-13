@@ -39,6 +39,9 @@ pub mod motif_fit;
 /// Shared scalar depth-shape API, parameter layouts, and validation contract.
 pub mod shape;
 
+/// Allocation-free value evaluators for parametric shape families.
+pub mod shape_curves;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
