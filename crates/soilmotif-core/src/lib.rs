@@ -36,6 +36,9 @@ pub mod motif;
 /// Allocation-free fitting of sigmoid-staircase motifs.
 pub mod motif_fit;
 
+/// Shared scalar depth-shape API, parameter layouts, and validation contract.
+pub mod shape;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
