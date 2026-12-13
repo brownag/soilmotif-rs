@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 
 from soilmotif_ref import golden
-from soilmotif_ref.ilr import forward, inverse
+from soilmotif_ref.ilr import forward, golden_cases, inverse
 
 
 def test_round_trip_closure_and_extreme_parts():
@@ -14,6 +15,14 @@ def test_round_trip_closure_and_extreme_parts():
 
 
 def test_golden_current():
-    for case in golden.load_golden("ilr")["cases"]:
+    cases = golden_cases()
+    assert golden.load_golden("ilr")["cases"] == cases
+    for case in cases:
         actual = forward(case["inputs"]["composition"])
         np.testing.assert_allclose(actual, case["expected"], rtol=case["rtol"], atol=case["atol"])
+
+
+def test_scalar_inputs_raise_value_error():
+    for transform in (forward, inverse):
+        with pytest.raises(ValueError):
+            transform(1.0)

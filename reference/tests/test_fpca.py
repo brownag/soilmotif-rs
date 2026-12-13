@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 
 from soilmotif_ref import golden
-from soilmotif_ref.fpca import integral
+from soilmotif_ref.fpca import golden_cases, integral
 
 
 def _cumulative_trapezoid(values, grid):
@@ -33,6 +34,15 @@ def test_integral_matches_independent_quadrature_with_mean_row():
 
 
 def test_golden_current():
-    for case in golden.load_golden("fpca")["cases"]:
+    cases = golden_cases()
+    assert golden.load_golden("fpca")["cases"] == cases
+    for case in cases:
         actual = integral(**case["inputs"])
         np.testing.assert_allclose(actual, case["expected"], rtol=case["rtol"], atol=case["atol"])
+
+
+def test_empty_scores_and_non_1d_scores():
+    grid = [0.0, 1.0]
+    assert integral([], np.empty((0, 2)), grid, 0.2, 0.8) == 0.0
+    with pytest.raises(ValueError, match="1D"):
+        integral([[1.0]], [[0.0, 1.0]], grid, 0.2, 0.8)
