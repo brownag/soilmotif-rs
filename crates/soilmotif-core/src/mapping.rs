@@ -74,7 +74,7 @@ pub fn depth_to_mass(z: f64, bounds_z: &[(f64, f64)], dm: &[f64]) -> Result<f64,
     for (&(top, bottom), &horizon_mass) in bounds_z.iter().zip(dm) {
         let thickness = bottom - top;
         let positive = (thickness > 0.0) as u8 as f64;
-        let safe_thickness = thickness + (1.0 - positive) * (1.0 - thickness);
+        let safe_thickness = thickness * positive + (1.0 - positive);
         let fraction = ((query - top) / safe_thickness).max(0.0).min(1.0);
         let fraction = fraction * positive;
         mass += fraction * horizon_mass;
@@ -106,7 +106,7 @@ pub fn mass_to_depth(
     for (&(top, bottom), &horizon_mass) in bounds_z.iter().zip(dm) {
         let thickness = bottom - top;
         let positive = (horizon_mass > eps) as u8 as f64;
-        let safe_mass = horizon_mass + (1.0 - positive) * (1.0 - horizon_mass);
+        let safe_mass = horizon_mass * positive + (1.0 - positive);
         let fraction = ((query - mass_top) / safe_mass).max(0.0).min(1.0);
         let crossed_zero_mass = (query > mass_top) as u8 as f64;
         let fraction = fraction * positive + crossed_zero_mass * (1.0 - positive);

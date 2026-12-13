@@ -85,6 +85,13 @@ fn strict_rock_crossing_padding_and_empty_profile() {
 }
 
 #[test]
+fn safe_denominator_selector_handles_large_inactive_mass() {
+    let profile = [(0.0, 1.0)];
+    let dm = [2.0_f64.powi(54)];
+    assert_eq!(mass_to_depth(0.0, &profile, &dm, 2.0_f64.powi(55)), Ok(0.0));
+}
+
+#[test]
 fn handles_all_rock_padding_and_shallow_bedrock() {
     for (profile, dm) in [
         (&[(0.0, 10.0), (10.0, 20.0)][..], &[0.0, 0.0][..]),
