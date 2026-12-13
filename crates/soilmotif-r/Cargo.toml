@@ -24,3 +24,6 @@ rand_pcg = "0.9"
 default = ["rayon-support"]
 rayon-support = []
 ffi = ["dep:savvy"]
+
+[dev-dependencies]
+serde_json = "=1.0.140"

@@ -852,6 +852,7 @@ dependencies = [
  "rayon",
  "savvy",
  "serde",
+ "serde_json",
  "soilmotif-core",
 ]
 
