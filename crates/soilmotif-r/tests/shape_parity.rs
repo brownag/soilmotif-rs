@@ -1409,3 +1409,47 @@ fn core_conventions_documented_deviations() {
     // Non-finite input is now an error.
     assert!(eval_shape("gradational", &x, &[f64::NAN, 1.0], true).is_err());
 }
+
+#[test]
+fn wetting_front_reversed_params_match_legacy() {
+    // Literals captured from the legacy implementation (8396bcb).
+    let cases: [(&[f64], bool, [f64; 12]); 4] = [
+        (
+            &[100.0, 20.0],
+            true,
+            [
+                1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9453125, 0.5, 0.0, 0.0, 0.0, 0.0,
+            ],
+        ),
+        (
+            &[100.0, 20.0],
+            false,
+            [
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0546875, 0.5, 1.0, 1.0, 1.0, 1.0,
+            ],
+        ),
+        (
+            &[50.0, 50.0],
+            true,
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        ),
+        (
+            &[50.0, 50.0],
+            false,
+            [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ),
+    ];
+    for (params, asc, want) in cases {
+        for got in [
+            eval_shape("wetting_front", D1, params, asc).unwrap(),
+            wetting_front(D1, params, asc),
+        ] {
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() <= VAL_TOL, "{params:?} asc={asc}: {g} vs {w}");
+            }
+        }
+        // Gradients are defined (forward FD over the legacy formula).
+        let g = eval_shape_gradient("wetting_front", D1, params, asc).unwrap();
+        assert_eq!(g.len(), D1.len());
+    }
+}
