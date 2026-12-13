@@ -1,0 +1,12 @@
+# Architecture Decision Records
+
+Only decisions that are costly to reverse. Each record states the decision; current specifics are dated notes. Ordered by importance to the Rust core, then by date. All records are **Proposed**.
+
+| ID | Title | Status | Date | Supersedes | Superseded By |
+|---|---|---|---|---|---|
+| [0001](0001-pure-no-std-math-core.md) | Pure no_std Math Core Isolated from Adapter Crates | Proposed | 2026-12-12 | - | - |
+| [0002](0002-f64-scalar-reference-f32-boundaries.md) | Scalar f64 Kernels as the Numerical Reference; f32 Only at Storage and SIMD Boundaries | Proposed | 2026-12-12 | - | - |
+| [0003](0003-allocation-free-caller-owned-buffers.md) | Allocation-Free APIs over Caller-Owned Buffers | Proposed | 2026-12-12 | - | - |
+| [0004](0004-explicit-evaluation-clamping.md) | Clamping Is an Explicit Evaluation Choice, Never Applied to Fits | Proposed | 2026-12-12 | - | - |
+| [0005](0005-analytical-parameter-gradients.md) | Analytical Parameter Gradients, Separate from Depth Derivatives | Proposed | 2026-12-13 | - | - |
+| [0006](0006-typed-enum-shape-dispatch.md) | Typed Enum Dispatch for Shape Families | Proposed | 2026-12-13 | - | - |
