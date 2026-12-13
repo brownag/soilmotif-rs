@@ -33,6 +33,9 @@ pub mod integrate;
 /// Scalar sigmoid-staircase motif evaluation and integration.
 pub mod motif;
 
+/// Allocation-free fitting of sigmoid-staircase motifs.
+pub mod motif_fit;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};

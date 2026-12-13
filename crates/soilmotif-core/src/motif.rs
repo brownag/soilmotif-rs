@@ -36,6 +36,10 @@ pub enum MotifError {
     InvalidWidth,
     /// An evaluation point or integration limit is not finite.
     NonFiniteQuery,
+    /// Horizon-mean observations do not define valid fitting intervals.
+    InvalidFitData,
+    /// Fitting options are outside their supported range.
+    InvalidFitOptions,
 }
 
 impl Motif<'_> {
