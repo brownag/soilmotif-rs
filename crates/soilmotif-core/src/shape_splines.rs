@@ -25,6 +25,9 @@
 //!   [`restricted_spline_scratch_len`]`(k) = 2 * k - 1` elements (`k` slots for
 //!   second derivatives `m[0..k]`, updated in place from forward-sweep RHS `z`,
 //!   plus `k - 1` slots for upper-diagonal Thomas multipliers `mu[0..k - 1]`).
+//! - RCS parameter Jacobian requires [`restricted_spline_jacobian_scratch_len`]`(k)
+//!   = 3 * k - 1` elements: the RCS layout above plus `k` slots for the
+//!   per-query adjoint vector.
 //!
 //! # Error semantics
 //!
@@ -569,5 +572,170 @@ pub fn restricted_cubic_spline_depth_deriv(
         };
     }
 
+    Ok(())
+}
+
+// ---- Restricted cubic spline parameter Jacobian (4.4) ----
+
+/// Minimum scratch slice length (in `f64` elements) required by
+/// [`restricted_cubic_spline_param_jacobian`] for `knots` control points
+/// (`knots >= 2`): `m[knots]`, `mu[knots - 1]` (as in
+/// [`restricted_spline_scratch_len`]) plus `lam[knots]` for the adjoint solve,
+/// totaling `3 * knots - 1`.
+#[inline]
+pub const fn restricted_spline_jacobian_scratch_len(knots: usize) -> usize {
+    knots.saturating_mul(3).saturating_sub(1)
+}
+
+/// Analytical Jacobian of the natural restricted cubic spline with respect to
+/// every flattened control-point parameter `[d_0, v_0, d_1, v_1, ...]`.
+///
+/// `out_grad` is row-major (`query * 2k + parameter`); every row is fully
+/// written. Requires `scratch.len() >= restricted_spline_jacobian_scratch_len(k)`.
+///
+/// The natural-spline second derivatives solve `A M = r(d, v)` with `A`
+/// symmetric tridiagonal. For each query one adjoint solve `A lam = df/dM`
+/// reuses the stored Thomas multipliers (`O(k)` time per query, `O(k)`
+/// scratch), then `df/dtheta = direct + lam^T d(r - A M)/dtheta`. The
+/// `|l_i| < 1e-15` Thomas guard is reproduced in the adjoint sweep but not
+/// differentiated (it only fires for depth gaps near `1e-15`).
+///
+/// Conventions match [`eval_restricted_cubic_spline`]: `x <= d_0` and
+/// `x >= d_{k-1}` use the endpoint-secant extrapolation formulas (so exact
+/// endpoints give `dv = 1` and `dd = -secant slope`); at an interior knot
+/// `d_i` the right interval is used (`dv_i = 1`, `dd_i = -f'(d_i)`, all other
+/// entries `0`). For `k == 2` the evaluator clamps: `x <= d_0` gives
+/// `dv_0 = 1`, `x >= d_1` gives `dv_1 = 1`, everything else `0`.
+///
+/// All inputs, scratch and output capacity are validated before any write; on
+/// `Err` neither `out_grad` nor `scratch` is modified.
+pub fn restricted_cubic_spline_param_jacobian(
+    depths: &[f64],
+    control_points: &[f64],
+    out_grad: &mut [f64],
+    scratch: &mut [f64],
+) -> Result<(), ShapeError> {
+    let knots = validate_spline_knots(control_points)?;
+    if scratch.len() < restricted_spline_jacobian_scratch_len(knots) {
+        return Err(ShapeError::ScratchCapacityExceeded);
+    }
+    let pc = validate_grad_buffers(
+        ShapeKind::RestrictedCubicSpline,
+        depths,
+        control_points,
+        out_grad,
+    )?;
+    if depths.is_empty() {
+        return Ok(());
+    }
+
+    let cp = control_points;
+    let k = knots;
+    let first_d = knot_depth(cp, 0);
+    let last_d = knot_depth(cp, k - 1);
+
+    if k == 2 {
+        let h = last_d - first_d;
+        let s = (knot_value(cp, 1) - knot_value(cp, 0)) / h;
+        for (q, &x) in depths.iter().enumerate() {
+            let row = &mut out_grad[jacobian_index(q, 0, pc)..jacobian_index(q + 1, 0, pc)];
+            row.fill(0.0);
+            if x <= first_d {
+                row[1] = 1.0;
+            } else if x >= last_d {
+                row[3] = 1.0;
+            } else {
+                let t = x - first_d;
+                row[0] = -s + t * s / h;
+                row[1] = 1.0 - t / h;
+                row[2] = -t * s / h;
+                row[3] = t / h;
+            }
+        }
+        return Ok(());
+    }
+
+    let (m, rest) = scratch.split_at_mut(k);
+    let (mu, rest) = rest.split_at_mut(k - 1);
+    let lam = &mut rest[..k];
+    solve_natural_cubic_second_derivs(cp, k, m, mu);
+
+    let h_at = |i: usize| knot_depth(cp, i + 1) - knot_depth(cp, i);
+    let s_at = |i: usize| (knot_value(cp, i + 1) - knot_value(cp, i)) / h_at(i);
+
+    for (q, &x) in depths.iter().enumerate() {
+        let row = &mut out_grad[jacobian_index(q, 0, pc)..jacobian_index(q + 1, 0, pc)];
+        row.fill(0.0);
+        if x <= first_d {
+            let (h, s, t) = (h_at(0), s_at(0), x - first_d);
+            row[0] = -s + t * s / h;
+            row[1] = 1.0 - t / h;
+            row[2] = -t * s / h;
+            row[3] = t / h;
+            continue;
+        }
+        if x >= last_d {
+            let (h, s, t) = (h_at(k - 2), s_at(k - 2), x - last_d);
+            row[2 * (k - 2)] = t * s / h;
+            row[2 * (k - 2) + 1] = -t / h;
+            row[2 * (k - 1)] = -s - t * s / h;
+            row[2 * (k - 1) + 1] = 1.0 + t / h;
+            continue;
+        }
+
+        let idx = find_spline_interval(cp, k, x);
+        let d0 = knot_depth(cp, idx);
+        let d1 = knot_depth(cp, idx + 1);
+        let h = d1 - d0;
+        let a = (d1 - x) / h;
+        let b = (x - d0) / h;
+        let (y0, y1) = (knot_value(cp, idx), knot_value(cp, idx + 1));
+        let (m0, m1) = (m[idx], m[idx + 1]);
+        let p = (a * a * a - a) * m0 + (b * b * b - b) * m1;
+        let (ca, cb) = ((3.0 * a * a - 1.0) * m0, (3.0 * b * b - 1.0) * m1);
+
+        row[2 * idx + 1] += a;
+        row[2 * idx + 3] += b;
+        row[2 * idx] += (a / h) * y0
+            + (-a / h) * y1
+            + ((ca * (a / h) + cb * (-a / h)) * h * h + p * (-2.0 * h)) / 6.0;
+        row[2 * idx + 2] += (b / h) * y0
+            + (-b / h) * y1
+            + ((ca * (b / h) + cb * (-b / h)) * h * h + p * (2.0 * h)) / 6.0;
+
+        // Adjoint: lam = A^-1 g, g = df/dM on interior unknowns 1..k-2.
+        lam.fill(0.0);
+        if idx >= 1 {
+            lam[idx] = (a * a * a - a) * h * h / 6.0;
+        }
+        if idx + 1 <= k - 2 {
+            lam[idx + 1] = (b * b * b - b) * h * h / 6.0;
+        }
+        for i in 1..(k - 1) {
+            let (h_p, h_n) = (h_at(i - 1), h_at(i));
+            let mut l_i = 2.0 * (h_p + h_n) - h_p * mu[i - 1];
+            if libm::fabs(l_i) < 1e-15 {
+                l_i = 1e-15;
+            }
+            lam[i] = (lam[i] - h_p * lam[i - 1]) / l_i;
+        }
+        for i in (1..(k - 1)).rev() {
+            lam[i] -= mu[i] * lam[i + 1];
+        }
+
+        for i in 1..(k - 1) {
+            let (h_p, h_n) = (h_at(i - 1), h_at(i));
+            let (s_p, s_n) = (s_at(i - 1), s_at(i));
+            let l = lam[i];
+            row[2 * (i - 1) + 1] += l * 6.0 / h_p;
+            row[2 * i + 1] -= l * 6.0 * (1.0 / h_p + 1.0 / h_n);
+            row[2 * (i + 1) + 1] += l * 6.0 / h_n;
+            let gp = l * (6.0 * s_p / h_p - m[i - 1] - 2.0 * m[i]);
+            let gn = l * (-6.0 * s_n / h_n - 2.0 * m[i] - m[i + 1]);
+            row[2 * (i - 1)] -= gp;
+            row[2 * i] += gp - gn;
+            row[2 * (i + 1)] += gn;
+        }
+    }
     Ok(())
 }

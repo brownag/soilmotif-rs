@@ -5,7 +5,8 @@ use soilmotif_core::shape::ShapeError;
 use soilmotif_core::shape_splines::{
     eval_monotone_cubic_spline, eval_restricted_cubic_spline, monotone_cubic_spline_depth_deriv,
     monotone_cubic_spline_param_jacobian, monotone_spline_scratch_len,
-    restricted_cubic_spline_depth_deriv, restricted_spline_scratch_len,
+    restricted_cubic_spline_depth_deriv, restricted_cubic_spline_param_jacobian,
+    restricted_spline_jacobian_scratch_len, restricted_spline_scratch_len,
 };
 use support::{assert_golden_cases, assert_numeric_close, load_golden};
 
@@ -424,6 +425,136 @@ fn monotone_jacobian_error_paths_leave_buffers_untouched() {
     );
     assert_eq!(
         call(&cp, &[1.0, f64::NAN], 12, 3),
+        Err(ShapeError::NonFiniteQuery)
+    );
+}
+
+// ---- Restricted parameter Jacobian (4.4) ----
+
+fn rcs_jac(cp: &[f64], xs: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; xs.len() * cp.len()];
+    let mut scratch = vec![0.0; restricted_spline_jacobian_scratch_len(cp.len() / 2)];
+    restricted_cubic_spline_param_jacobian(xs, cp, &mut out, &mut scratch).unwrap();
+    out
+}
+
+fn rcs_val(cp: &[f64], x: f64) -> f64 {
+    run(RCS.0, RCS.2, cp, &[x])[0]
+}
+
+// Central FD step 1e-6; measured max error is between 1e-10 and 1e-9; 1e-8 leaves margin.
+const RCS_FD_TOL: f64 = 1e-8;
+
+fn check_rcs_fd(cp: &[f64], xs: &[f64]) {
+    let jac = rcs_jac(cp, xs);
+    for (i, &x) in xs.iter().enumerate() {
+        for j in 0..cp.len() {
+            let step = 1e-6;
+            let (mut p, mut m) = (cp.to_vec(), cp.to_vec());
+            p[j] += step;
+            m[j] -= step;
+            let fd = (rcs_val(&p, x) - rcs_val(&m, x)) / (2.0 * step);
+            let a = jac[i * cp.len() + j];
+            assert!(
+                (a - fd).abs() < RCS_FD_TOL,
+                "cp={cp:?} x={x} j={j}: analytic {a} vs fd {fd}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rcs_jacobian_matches_finite_differences() {
+    let sets: [&[f64]; 4] = [
+        &[10.0, 0.3, 50.0, 0.7],
+        &[0.0, 0.1, 10.0, 0.5, 30.0, 0.2],
+        &[0.0, 0.1, 5.0, 0.6, 12.0, 0.2, 40.0, 0.9],
+        &[
+            0.0, 0.1, 4.0, 0.6, 5.0, 0.2, 15.0, 0.9, 22.0, 0.3, 60.0, 0.5,
+        ],
+    ];
+    let xs = [-5.0, 0.3, 1.7, 4.5, 8.0, 13.3, 21.0, 35.0, 55.0, 70.0];
+    for cp in sets {
+        check_rcs_fd(cp, &xs);
+    }
+}
+
+#[test]
+fn rcs_jacobian_knot_and_extrapolation_conventions() {
+    let cp = [0.0, 0.1, 5.0, 0.6, 12.0, 0.2, 40.0, 0.9];
+    // Interior knots: row = e_{v_i} and dd_i = -f'(d_i); spline is C2 there.
+    for i in 1..3 {
+        let x = cp[2 * i];
+        let jac = rcs_jac(&cp, &[x]);
+        let mut dv = [0.0];
+        let mut sc = vec![0.0; restricted_spline_scratch_len(4)];
+        restricted_cubic_spline_depth_deriv(&[x], &cp, &mut dv, &mut sc).unwrap();
+        for (j, &g) in jac.iter().enumerate() {
+            let want = if j == 2 * i + 1 {
+                1.0
+            } else if j == 2 * i {
+                -dv[0]
+            } else {
+                0.0
+            };
+            assert!((g - want).abs() < 1e-12, "knot {i} j={j}: {g} vs {want}");
+        }
+    }
+    // Endpoints use the extrapolation branch: dv = 1, dd = -secant slope.
+    let jac = rcs_jac(&cp, &[0.0, 40.0]);
+    let left = (0.6 - 0.1) / 5.0;
+    let right = (0.9 - 0.2) / 28.0;
+    assert_eq!(jac[1], 1.0);
+    assert!((jac[0] + left).abs() < 1e-15);
+    assert_eq!(jac[8 + 7], 1.0);
+    assert!((jac[8 + 6] + right).abs() < 1e-15);
+    assert!(jac[2..8].iter().all(|&v| v == 0.0));
+    assert!(jac[8..14].iter().all(|&v| v == 0.0));
+    // k == 2 clamps.
+    let cp2 = [10.0, 0.3, 50.0, 0.7];
+    assert_eq!(
+        rcs_jac(&cp2, &[10.0, 50.0, 70.0]),
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    );
+}
+
+#[test]
+fn rcs_jacobian_scratch_len_and_error_paths() {
+    assert_eq!(restricted_spline_jacobian_scratch_len(2), 5);
+    assert_eq!(restricted_spline_jacobian_scratch_len(4), 11);
+    let cp = [0.0, 0.1, 10.0, 0.5, 30.0, 0.9];
+    let xs = [5.0, 12.0];
+    let call = |cp: &[f64], xs: &[f64], out_len: usize, scratch_len: usize| {
+        let mut out = vec![-7.0; out_len];
+        let mut scratch = vec![-3.0; scratch_len];
+        let r = restricted_cubic_spline_param_jacobian(xs, cp, &mut out, &mut scratch);
+        assert!(out.iter().all(|&v| v == -7.0));
+        assert!(scratch.iter().all(|&v| v == -3.0));
+        r
+    };
+    // The plain RCS scratch length (2k - 1 = 5) is not enough.
+    assert_eq!(
+        call(&cp, &xs, 12, restricted_spline_scratch_len(3)),
+        Err(ShapeError::ScratchCapacityExceeded)
+    );
+    assert_eq!(
+        call(&cp, &xs, 11, 8),
+        Err(ShapeError::OutputCapacityExceeded)
+    );
+    assert_eq!(
+        call(&[0.0, 0.1, 0.0, 0.5], &xs, 12, 8),
+        Err(ShapeError::InvalidGeometry)
+    );
+    assert_eq!(
+        call(&cp[..5], &xs, 12, 8),
+        Err(ShapeError::InvalidDimensions)
+    );
+    assert_eq!(
+        call(&[0.0, f64::NAN, 1.0, 0.5], &xs, 12, 8),
+        Err(ShapeError::NonFiniteInput)
+    );
+    assert_eq!(
+        call(&cp, &[1.0, f64::NAN], 12, 8),
         Err(ShapeError::NonFiniteQuery)
     );
 }
