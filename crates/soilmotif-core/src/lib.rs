@@ -1,0 +1,45 @@
+#![cfg_attr(not(test), no_std)]
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct QuadCoeffs {
+    pub c0: f32,
+    pub c1: f32,
+    pub c2: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplineFidelity {
+    /// Standard Bishop (1999) / Malone (2009) unweighted horizon means (mpspline2 parity).
+    Unweighted,
+    /// Mass/thickness-weighted fidelity: exact global conservation for all lambda >= 0.
+    MassWeighted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ClampPolicy {
+    None,
+    ClampEval { vlow: f32, vhigh: f32 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ClampPolicy, QuadCoeffs, SplineFidelity};
+
+    #[test]
+    fn constructs_public_types() {
+        let coeffs = QuadCoeffs {
+            c0: 1.0,
+            c1: 2.0,
+            c2: 3.0,
+        };
+        let fidelity = SplineFidelity::Unweighted;
+        let clamp = ClampPolicy::ClampEval {
+            vlow: 0.0,
+            vhigh: 1.0,
+        };
+
+        assert_eq!(coeffs.c2, 3.0);
+        assert_eq!(fidelity, SplineFidelity::Unweighted);
+        assert_eq!(clamp, ClampPolicy::ClampEval { vlow: 0.0, vhigh: 1.0 });
+    }
+}
