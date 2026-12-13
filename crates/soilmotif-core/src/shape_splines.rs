@@ -18,7 +18,7 @@
 //! All functions are `#![no_std]`, allocation-free, and accept caller-owned
 //! `&mut [f64]` scratch slices with no fixed knot cap:
 //!
-//! - Monotone evaluation and depth derivatives require
+//! - Monotone evaluation, depth derivatives and parameter Jacobian require
 //!   [`monotone_spline_scratch_len`]`(k) = k` elements (for knot tangents
 //!   `tangents[0..k]`).
 //! - RCS evaluation and depth derivatives require
@@ -32,7 +32,10 @@
 //! validated before any output or scratch slot is modified. On `Err`, `out` is
 //! left untouched.
 
-use crate::shape::{validate_eval_buffers, validate_spline_knots, ShapeError};
+use crate::shape::{
+    jacobian_index, validate_eval_buffers, validate_grad_buffers, validate_spline_knots,
+    ShapeError, ShapeKind,
+};
 
 /// Minimum scratch slice length (in `f64` elements) required by
 /// [`eval_monotone_cubic_spline`] and [`monotone_cubic_spline_depth_deriv`]
@@ -274,6 +277,145 @@ pub fn monotone_cubic_spline_depth_deriv(
         };
     }
 
+    Ok(())
+}
+
+// ---- Monotone cubic spline parameter Jacobian (4.3.2) ----
+
+/// Partials of knot tangent `m_i` with respect to the six local parameters
+/// `[d_{i-1}, v_{i-1}, d_i, v_i, d_{i+1}, v_{i+1}]`. Slots for neighbours that
+/// do not exist (`i == 0` or `i == knots - 1`) are `0.0`. On the zero-tangent
+/// branch (`s_prev * s_next <= 0`) all partials are `0.0`, matching the
+/// evaluator.
+fn monotone_tangent_partials(cp: &[f64], knots: usize, i: usize) -> [f64; 6] {
+    let mut p = [0.0; 6];
+    // Secant partials w.r.t. its four params (d_a, v_a, d_b, v_b), placed at `off`.
+    let secant = |a: usize| {
+        let h = knot_depth(cp, a + 1) - knot_depth(cp, a);
+        let s = (knot_value(cp, a + 1) - knot_value(cp, a)) / h;
+        (h, s, [s / h, -1.0 / h, -s / h, 1.0 / h])
+    };
+    if i == 0 {
+        p[2..6].copy_from_slice(&secant(0).2);
+    } else if i == knots - 1 {
+        p[0..4].copy_from_slice(&secant(i - 1).2);
+    } else {
+        let (h1, s1, ds1) = secant(i - 1);
+        let (h2, s2, ds2) = secant(i);
+        if s1 * s2 > 0.0 {
+            let w1 = 2.0 * h2 + h1;
+            let w2 = h2 + 2.0 * h1;
+            let d = w1 / s1 + w2 / s2;
+            let m = 3.0 * (h1 + h2) / d;
+            // Local partials of h1, h2, s1, s2 over the six slots.
+            let dh1 = [-1.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+            let dh2 = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
+            let mut ds1_6 = [0.0; 6];
+            let mut ds2_6 = [0.0; 6];
+            ds1_6[0..4].copy_from_slice(&ds1);
+            ds2_6[2..6].copy_from_slice(&ds2);
+            for j in 0..6 {
+                let dw1 = 2.0 * dh2[j] + dh1[j];
+                let dw2 = dh2[j] + 2.0 * dh1[j];
+                let dd =
+                    dw1 / s1 + dw2 / s2 - w1 * ds1_6[j] / (s1 * s1) - w2 * ds2_6[j] / (s2 * s2);
+                p[j] = (3.0 * (dh1[j] + dh2[j]) - m * dd) / d;
+            }
+        }
+    }
+    p
+}
+
+/// Analytical parameter Jacobian of the monotone cubic spline at `depths`.
+///
+/// Parameters are the flattened control points `[d_0, v_0, d_1, v_1, ...]`
+/// (`2k` of them). Row `i` is `out_grad[i * 2k..(i + 1) * 2k]` (point-major,
+/// see [`crate::shape::jacobian_index`]); rows beyond `depths.len()` are left
+/// untouched. Requires `scratch.len() >= monotone_spline_scratch_len(k)`
+/// (knot tangents only); per-query tangent partials are computed on the fly.
+///
+/// Conventions match [`eval_monotone_cubic_spline`]: `x <= d_0` gives
+/// `df/dv_0 = 1` and `x >= d_{k-1}` gives `df/dv_{k-1} = 1` (all else `0`,
+/// including at exact endpoints); at an exact interior knot `d_i` the
+/// derivative is `df/dd_i = -m_i`, `df/dv_i = 1`. Where the tangent uses the
+/// zero branch (`s_prev * s_next <= 0`) that tangent's partials are `0`.
+///
+/// All inputs, scratch and output capacity are validated before any write; on
+/// `Err` neither `out_grad` nor `scratch` is modified.
+pub fn monotone_cubic_spline_param_jacobian(
+    depths: &[f64],
+    control_points: &[f64],
+    out_grad: &mut [f64],
+    scratch: &mut [f64],
+) -> Result<(), ShapeError> {
+    let knots = validate_spline_knots(control_points)?;
+    if scratch.len() < monotone_spline_scratch_len(knots) {
+        return Err(ShapeError::ScratchCapacityExceeded);
+    }
+    let pc = validate_grad_buffers(
+        ShapeKind::MonotoneCubicSpline,
+        depths,
+        control_points,
+        out_grad,
+    )?;
+    if depths.is_empty() {
+        return Ok(());
+    }
+
+    let tangents = &mut scratch[..knots];
+    compute_monotone_tangents(control_points, knots, tangents);
+    let first_d = knot_depth(control_points, 0);
+    let last_d = knot_depth(control_points, knots - 1);
+
+    for (q, &x) in depths.iter().enumerate() {
+        let row = &mut out_grad[jacobian_index(q, 0, pc)..jacobian_index(q + 1, 0, pc)];
+        row.fill(0.0);
+        if x <= first_d {
+            row[1] = 1.0;
+            continue;
+        }
+        if x >= last_d {
+            row[pc - 1] = 1.0;
+            continue;
+        }
+        let idx = find_spline_interval(control_points, knots, x);
+        let d0 = knot_depth(control_points, idx);
+        let h = knot_depth(control_points, idx + 1) - d0;
+        let t = (x - d0) / h;
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let y0 = knot_value(control_points, idx);
+        let y1 = knot_value(control_points, idx + 1);
+        let (m0, m1) = (tangents[idx], tangents[idx + 1]);
+
+        let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+        let h10 = t3 - 2.0 * t2 + t;
+        let h01 = -2.0 * t3 + 3.0 * t2;
+        let h11 = t3 - t2;
+        let dh00 = 6.0 * t2 - 6.0 * t;
+        let dh10 = 3.0 * t2 - 4.0 * t + 1.0;
+        let dh11 = 3.0 * t2 - 2.0 * t;
+
+        // df/dt, and df/dh at fixed t.
+        let df_dt = dh00 * y0 + dh10 * h * m0 - dh00 * y1 + dh11 * h * m1;
+        let df_dh = h10 * m0 + h11 * m1;
+        row[2 * idx] += df_dt * (t - 1.0) / h - df_dh;
+        row[2 * idx + 2] += df_dt * (-t / h) + df_dh;
+        row[2 * idx + 1] += h00;
+        row[2 * idx + 3] += h01;
+
+        for (i, coef) in [(idx, h * h10), (idx + 1, h * h11)] {
+            let p = monotone_tangent_partials(control_points, knots, i);
+            for (j, pj) in p.iter().enumerate() {
+                // Param index of slot j is 2*(i-1)+j; out-of-range slots are 0.
+                if let Some(c) = (2 * i + j).checked_sub(2) {
+                    if c < pc {
+                        row[c] += coef * pj;
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }
 

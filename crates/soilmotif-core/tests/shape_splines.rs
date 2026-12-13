@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 use soilmotif_core::shape::ShapeError;
 use soilmotif_core::shape_splines::{
     eval_monotone_cubic_spline, eval_restricted_cubic_spline, monotone_cubic_spline_depth_deriv,
-    monotone_spline_scratch_len, restricted_cubic_spline_depth_deriv,
-    restricted_spline_scratch_len,
+    monotone_cubic_spline_param_jacobian, monotone_spline_scratch_len,
+    restricted_cubic_spline_depth_deriv, restricted_spline_scratch_len,
 };
 use support::{assert_golden_cases, assert_numeric_close, load_golden};
 
@@ -259,4 +259,171 @@ fn empty_queries_and_trailing_slots() {
             assert_eq!(&out[1..], &[-7.0, -7.0]);
         }
     }
+}
+
+// ---- Monotone parameter Jacobian (4.3.2) ----
+
+fn mono_jac(cp: &[f64], xs: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; xs.len() * cp.len()];
+    let mut scratch = vec![0.0; cp.len() / 2];
+    monotone_cubic_spline_param_jacobian(xs, cp, &mut out, &mut scratch).unwrap();
+    out
+}
+
+fn mono_val(cp: &[f64], x: f64) -> f64 {
+    run(
+        eval_monotone_cubic_spline,
+        monotone_spline_scratch_len,
+        cp,
+        &[x],
+    )[0]
+}
+
+// Measured max |analytic - central FD| (step 1e-6) is between 1e-9 and 1e-8;
+// 1e-7 absolute tolerance leaves margin.
+const FD_TOL: f64 = 1e-7;
+
+fn check_fd(cp: &[f64], xs: &[f64]) {
+    let jac = mono_jac(cp, xs);
+    for (i, &x) in xs.iter().enumerate() {
+        for j in 0..cp.len() {
+            let step = 1e-6;
+            let (mut p, mut m) = (cp.to_vec(), cp.to_vec());
+            p[j] += step;
+            m[j] -= step;
+            let fd = (mono_val(&p, x) - mono_val(&m, x)) / (2.0 * step);
+            let a = jac[i * cp.len() + j];
+            assert!(
+                (a - fd).abs() < FD_TOL,
+                "cp={cp:?} x={x} j={j}: analytic {a} vs fd {fd}"
+            );
+        }
+    }
+}
+
+#[test]
+fn monotone_jacobian_matches_finite_differences() {
+    let sets: [&[f64]; 4] = [
+        &[10.0, 0.1, 50.0, 0.9],
+        &[0.0, 0.05, 10.0, 0.2, 30.0, 0.7, 60.0, 0.95],
+        &[0.0, 0.1, 15.0, 0.4, 25.0, 0.45, 40.0, 0.8, 70.0, 0.85],
+        // mixed: increasing then decreasing (zero-tangent peak at interior knot)
+        &[0.0, 0.2, 20.0, 0.8, 40.0, 0.3, 70.0, 0.6],
+    ];
+    for cp in sets {
+        let last = cp[cp.len() - 2];
+        // interior, extrapolation both sides, exact interior knots, endpoints off by margin
+        let mut xs = vec![-5.0, cp[0] - 1.0, last + 3.0, last + 100.0];
+        for k in 0..cp.len() / 2 {
+            xs.push(cp[2 * k]);
+        }
+        for f in [0.13, 0.5, 0.77] {
+            for k in 0..cp.len() / 2 - 1 {
+                xs.push(cp[2 * k] + f * (cp[2 * k + 2] - cp[2 * k]));
+            }
+        }
+        // Exclude exact endpoints where FD would straddle the clamp.
+        xs.retain(|&x| x != cp[0] && x != last);
+        check_fd(cp, &xs);
+    }
+}
+
+#[test]
+fn monotone_jacobian_clamp_and_knot_conventions() {
+    let cp = [0.0, 0.2, 10.0, 0.5, 30.0, 0.9];
+    let k2 = cp.len();
+    let j = mono_jac(&cp, &[0.0, -1.0, 30.0, 99.0]);
+    let mut e0 = vec![0.0; k2];
+    e0[1] = 1.0;
+    let mut el = vec![0.0; k2];
+    el[k2 - 1] = 1.0;
+    assert_eq!(&j[0..k2], &e0[..]);
+    assert_eq!(&j[k2..2 * k2], &e0[..]);
+    assert_eq!(&j[2 * k2..3 * k2], &el[..]);
+    assert_eq!(&j[3 * k2..], &el[..]);
+
+    // Exact interior knot: d f/d d_i = -m_i, d f/d v_i = 1, nothing else.
+    let mut t = [0.0; 3];
+    compute_tangents_via_scratch(&cp, &mut t);
+    let j = mono_jac(&cp, &[10.0]);
+    for (p, &v) in j.iter().enumerate() {
+        let want = match p {
+            2 => -t[1],
+            3 => 1.0,
+            _ => 0.0,
+        };
+        assert!((v - want).abs() < 1e-12, "p={p} {v} vs {want}");
+    }
+}
+
+fn compute_tangents_via_scratch(cp: &[f64], t: &mut [f64; 3]) {
+    // m_1 from the depth derivative at the knot (right-interval derivative = m_1).
+    let mut d = [0.0];
+    let mut s = vec![0.0; cp.len() / 2];
+    monotone_cubic_spline_depth_deriv(&[cp[2]], cp, &mut d, &mut s).unwrap();
+    t[1] = d[0];
+}
+
+#[test]
+fn monotone_jacobian_zero_tangent_branch() {
+    // Peak and flat-segment knots: tangent at knot 1 is zero, partials zero.
+    for (cp, fd_ok) in [
+        ([0.0, 0.2, 10.0, 0.8, 30.0, 0.3, 50.0, 0.9], true),
+        // flat segment sits exactly on the branch boundary: FD would straddle it
+        ([0.0, 0.2, 10.0, 0.5, 30.0, 0.5, 50.0, 0.9], false),
+    ] {
+        let x = 4.0;
+        let a = mono_jac(&cp, &[x]);
+        // Hermite terms with m_1 = 0 fixed (and m_0 chain via its own partials).
+        let (d0, d1, y0, y1) = (cp[0], cp[2], cp[1], cp[3]);
+        let h = d1 - d0;
+        let t = (x - d0) / h;
+        // d f / d v_1 = h01 + h10 (m_0 = endpoint secant has dm0/dv1 = 1/h);
+        // m_1 = 0 contributes nothing.
+        let h01 = -2.0 * t * t * t + 3.0 * t * t + (t * t * t - 2.0 * t * t + t);
+        // m_1 = 0 locally: perturbing any parameter keeps it 0, so FD agrees.
+        assert!((a[3] - h01).abs() < 1e-12, "{} vs {}", a[3], h01);
+        let _ = (y0, y1);
+        if fd_ok {
+            check_fd(&cp, &[x, 20.0, 40.0]);
+        }
+    }
+}
+
+#[test]
+fn monotone_jacobian_error_paths_leave_buffers_untouched() {
+    let cp = [0.0, 0.1, 10.0, 0.5, 30.0, 0.9];
+    let xs = [5.0, 12.0];
+    let call = |cp: &[f64], xs: &[f64], out_len: usize, scratch_len: usize| {
+        let mut out = vec![-7.0; out_len];
+        let mut scratch = vec![-3.0; scratch_len];
+        let r = monotone_cubic_spline_param_jacobian(xs, cp, &mut out, &mut scratch);
+        assert!(out.iter().all(|&v| v == -7.0));
+        assert!(scratch.iter().all(|&v| v == -3.0));
+        r
+    };
+    assert_eq!(
+        call(&cp, &xs, 12, 2),
+        Err(ShapeError::ScratchCapacityExceeded)
+    );
+    assert_eq!(
+        call(&cp, &xs, 11, 3),
+        Err(ShapeError::OutputCapacityExceeded)
+    );
+    assert_eq!(
+        call(&[0.0, 0.1, 0.0, 0.5], &xs, 12, 3),
+        Err(ShapeError::InvalidGeometry)
+    );
+    assert_eq!(
+        call(&cp[..5], &xs, 12, 3),
+        Err(ShapeError::InvalidDimensions)
+    );
+    assert_eq!(
+        call(&[0.0, f64::NAN, 1.0, 0.5], &xs, 12, 3),
+        Err(ShapeError::NonFiniteInput)
+    );
+    assert_eq!(
+        call(&cp, &[1.0, f64::NAN], 12, 3),
+        Err(ShapeError::NonFiniteQuery)
+    );
 }
