@@ -39,6 +39,9 @@ pub mod motif_fit;
 /// Shared scalar depth-shape API, parameter layouts, and validation contract.
 pub mod shape;
 
+/// Allocation-free monotone and restricted cubic spline evaluation and depth derivatives.
+pub mod shape_splines;
+
 #[cfg(test)]
 mod tests {
     use super::{ClampPolicy, QuadCoeffs, SplineFidelity};

@@ -1,0 +1,110 @@
+{
+  "module": "shapes_splines",
+  "generated_by": "R soilmotif::sm_shape_spline via devtools::load_all(); soilmotif git e036500acbeaf5fb5fb6e9308022da1064ac716a; R version 4.6.2 (2026-10-29)",
+  "cases": [
+    {
+      "name": "monotone_k2",
+      "function": "monotone",
+      "inputs": {
+        "control_points": [10, 0.1, 50, 0.9],
+        "depths": [0, 10, 20, 37.3, 50, 80]
+      },
+      "expected": {
+        "values": [0.1, 0.1, 0.3, 0.646, 0.9, 0.9]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "monotone_k4_increasing",
+      "function": "monotone",
+      "inputs": {
+        "control_points": [0, 0.05, 10, 0.2, 30, 0.7, 60, 0.95],
+        "depths": [-5, 0, 3, 10, 17.5, 30, 41, 60, 75, 100]
+      },
+      "expected": {
+        "values": [0.05, 0.05, 0.0929567567567568, 0.2, 0.388919792637465, 0.7, 0.811952745849297, 0.95, 0.95, 0.95]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "monotone_k5_plateau",
+      "function": "monotone",
+      "inputs": {
+        "control_points": [0, 0.1, 15, 0.4, 25, 0.4, 40, 0.8, 70, 0.85],
+        "depths": [-5, 0, 3, 10, 17.5, 30, 41, 60, 75, 100]
+      },
+      "expected": {
+        "values": [0.1, 0.1, 0.1696, 0.344444444444444, 0.4, 0.499838969404187, 0.803359500805153, 0.837359098228663, 0.85, 0.85]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "monotone_nonmonotone_loose",
+      "function": "monotone",
+      "inputs": {
+        "control_points": [0, 0.2, 20, 0.8, 40, 0.3, 70, 0.6],
+        "depths": [-5, 0, 3, 10, 17.5, 30, 41, 60, 75, 100]
+      },
+      "expected": {
+        "values": [0.2, 0.2, 0.301475, 0.575, 0.782421875, 0.55, 0.300655555555556, 0.477777777777778, 0.6, 0.6]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "rcs_k2",
+      "function": "rcs",
+      "inputs": {
+        "control_points": [10, 0.1, 50, 0.9],
+        "depths": [0, 10, 20, 37.3, 50, 80]
+      },
+      "expected": {
+        "values": [0.1, 0.1, 0.3, 0.646, 0.9, 0.9]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "rcs_k3",
+      "function": "rcs",
+      "inputs": {
+        "control_points": [10, 0.3, 30, 0.6, 50, 0.7],
+        "depths": [0, 5, 10, 17, 30, 44, 50, 60]
+      },
+      "expected": {
+        "values": [0.15, 0.225, 0.3, 0.42035625, 0.6, 0.68365, 0.7, 0.75]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "rcs_k5",
+      "function": "rcs",
+      "inputs": {
+        "control_points": [0, 0.2, 15, 0.5, 25, 0.55, 45, 0.7, 70, 0.75],
+        "depths": [-3, 0, 7, 15, 20, 33, 45, 60, 70, 80]
+      },
+      "expected": {
+        "values": [0.14, 0.2, 0.366701853388658, 0.5, 0.532484439834025, 0.602682489626556, 0.7, 0.748690871369295, 0.75, 0.77]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    },
+    {
+      "name": "rcs_nonmonotone",
+      "function": "rcs",
+      "inputs": {
+        "control_points": [0, 0.3, 20, 0.7, 40, 0.4, 70, 0.6],
+        "depths": [-2, 0, 10, 20, 30, 40, 55, 70, 75]
+      },
+      "expected": {
+        "values": [0.26, 0.3, 0.577631578947368, 0.7, 0.579605263157895, 0.4, 0.391940789473684, 0.6, 0.633333333333333]
+      },
+      "rtol": 1e-10,
+      "atol": 1e-10
+    }
+  ]
+}
