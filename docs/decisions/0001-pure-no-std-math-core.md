@@ -24,4 +24,5 @@ All math lives in one `no_std` core crate with minimal dependencies. Host integr
 
 ## Notes
 * 2026-12-12: Workspace MSRV pinned at Rust 1.80; revisit when binding crates land.
+* 2026-12-13: MSRV bumped to 1.81 (savvy 0.11 floor; `soilmotif-r` is the first binding crate).
 * 2026-12-12: `libm` is the only runtime dependency.

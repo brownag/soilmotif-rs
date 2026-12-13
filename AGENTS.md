@@ -33,8 +33,8 @@ For work organized into planning waves, use the execution plan for scope and acc
 
 ## Infrastructure
 
-- The workspace minimum is Rust 1.80. Use `cargo +1.80.0 test --workspace --locked` to check that baseline if the toolchain is installed.
-- Verify the `no_std` build with `cargo build -p soilmotif-core --target wasm32-unknown-unknown --locked` after installing that Rust target.
+- The workspace minimum is Rust 1.81. Gates: `cargo +1.81.0 test --workspace --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
+- Verify the `no_std` build with `cargo +1.81.0 build -p soilmotif-core --target wasm32-unknown-unknown --locked` after installing that Rust target.
 - The Python reference requires Python 3.12 or later. Its dependencies and lockfile are under `reference/`.
 
 ## References
