@@ -2,9 +2,11 @@ mod support;
 
 use serde_json::{json, Value};
 use soilmotif_core::integrate::{
-    integral_gl4_z, stock_fixed_depth_from_mass, stock_mass_space, IntegrationError,
+    integral_gl4_z, stock_fixed_depth_from_mass, stock_mass_space, stock_smooth_split,
+    IntegrationError,
 };
 use soilmotif_core::mapping::{depth_to_mass, horizon_mass, MappingError};
+use soilmotif_core::motif::{evaluate, Motif, MotifError};
 use soilmotif_core::spline::{fit_equal_area_quad_gapped, fit_equal_area_quad_gapped_with_weights};
 use soilmotif_core::{QuadCoeffs, SplineFidelity};
 
@@ -103,6 +105,131 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
     assert!(
         (actual - expected).abs() <= tolerance,
         "{actual} vs {expected} (tolerance {tolerance})"
+    );
+}
+
+fn composite_gl3_stock(
+    soc: Motif<'_>,
+    bd: Motif<'_>,
+    rf: Motif<'_>,
+    lower: f64,
+    upper: f64,
+    subdivisions: usize,
+) -> f64 {
+    const NODES: [f64; 3] = [-0.774_596_669_241_483_4, 0.0, 0.774_596_669_241_483_4];
+    const WEIGHTS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
+    let step = (upper - lower) / subdivisions as f64;
+    let mut total = 0.0;
+    for index in 0..subdivisions {
+        let left = lower + index as f64 * step;
+        let right = left + step;
+        let half = 0.5 * (right - left);
+        let midpoint = 0.5 * right + 0.5 * left;
+        let mut sum = 0.0;
+        for (node, weight) in NODES.into_iter().zip(WEIGHTS) {
+            let z = midpoint + half * node;
+            let fine_earth = (1.0 - evaluate(z, rf).unwrap()).clamp(0.0, 1.0);
+            sum += weight * evaluate(z, soc).unwrap() * evaluate(z, bd).unwrap() * fine_earth;
+        }
+        total += half * sum;
+    }
+    0.1 * total
+}
+
+#[test]
+fn smooth_motif_stock_splits_at_the_union_of_boundaries() {
+    let soc = Motif {
+        vals: &[10.0, 20.0, 8.0],
+        bounds: &[2.0, 6.0],
+        inv_sigma: &[0.08, 0.05],
+    };
+    let bd = Motif {
+        vals: &[1.2, 1.4, 1.1],
+        bounds: &[3.0, 7.0],
+        inv_sigma: &[0.07, 0.03],
+    };
+    let rf = Motif {
+        vals: &[0.05, 0.1, 0.2],
+        bounds: &[1.0, 5.0],
+        inv_sigma: &[0.04, 0.09],
+    };
+    let actual = stock_smooth_split(&soc, &bd, &rf, -1.0, 9.0).unwrap();
+    let reference = composite_gl3_stock(soc, bd, rf, -1.0, 9.0, 4096);
+    assert!(
+        (actual - reference).abs() <= 1e-9 * reference.abs(),
+        "{actual} vs {reference} (relative error {})",
+        (actual - reference).abs() / reference.abs()
+    );
+    assert_eq!(stock_smooth_split(&soc, &bd, &rf, 9.0, -1.0), Ok(-actual));
+    assert_eq!(stock_smooth_split(&soc, &bd, &rf, 3.0, 3.0), Ok(0.0));
+
+    // Both intervals lie beyond every transition and still integrate the
+    // motif's constant clamped tails rather than being clipped away.
+    for (lower, upper) in [(-1000.0, -900.0), (900.0, 1000.0)] {
+        let midpoint = 0.5 * lower + 0.5 * upper;
+        let expected = 0.1
+            * (upper - lower)
+            * evaluate(midpoint, soc).unwrap()
+            * evaluate(midpoint, bd).unwrap()
+            * (1.0 - evaluate(midpoint, rf).unwrap()).clamp(0.0, 1.0);
+        assert_close(
+            stock_smooth_split(&soc, &bd, &rf, lower, upper).unwrap(),
+            expected,
+            1e-12,
+        );
+    }
+}
+
+#[test]
+fn step_limit_motif_stock_matches_per_horizon_constant_stocks() {
+    let bounds = [2.0, 6.0];
+    let inv_sigma = [1e6, 1e6];
+    let soc = Motif {
+        vals: &[10.0, 20.0, 30.0],
+        bounds: &bounds,
+        inv_sigma: &inv_sigma,
+    };
+    let bd = Motif {
+        vals: &[1.0, 1.2, 1.4],
+        bounds: &bounds,
+        inv_sigma: &inv_sigma,
+    };
+    let rf = Motif {
+        vals: &[0.1, 0.2, 0.3],
+        bounds: &bounds,
+        inv_sigma: &inv_sigma,
+    };
+    let expected = 0.1
+        * [2.0, 4.0, 2.0]
+            .into_iter()
+            .zip([10.0, 20.0, 30.0])
+            .zip([1.0, 1.2, 1.4])
+            .zip([0.1, 0.2, 0.3])
+            .map(|(((width, soc), bd), rf)| width * soc * bd * (1.0 - rf))
+            .sum::<f64>();
+    let actual = stock_smooth_split(&soc, &bd, &rf, 0.0, 8.0).unwrap();
+    assert_close(actual, expected, 1e-12);
+}
+
+#[test]
+fn smooth_motif_stock_rejects_invalid_motifs_and_queries() {
+    let good = Motif {
+        vals: &[1.0],
+        bounds: &[],
+        inv_sigma: &[],
+    };
+    let invalid_dimensions = Motif {
+        vals: &[1.0],
+        bounds: &[0.0],
+        inv_sigma: &[],
+    };
+    assert_eq!(
+        stock_smooth_split(&invalid_dimensions, &good, &good, 0.0, 1.0),
+        Err(IntegrationError::Motif(MotifError::InvalidDimensions))
+    );
+    assert_eq!(
+        stock_smooth_split(&good, &good, &good, 0.0, f64::INFINITY),
+        Err(IntegrationError::NonFiniteInput)
     );
 }
 

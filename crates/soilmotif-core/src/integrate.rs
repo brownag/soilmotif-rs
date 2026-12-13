@@ -1,6 +1,7 @@
 //! Scalar soil-carbon stock integration.
 
 use crate::mapping::{depth_to_mass, MappingError};
+use crate::motif::{self, Motif, MotifError};
 use crate::QuadCoeffs;
 
 const STOCK_SCALE: f64 = 0.1;
@@ -12,6 +13,7 @@ pub enum IntegrationError {
     InvalidGeometry,
     NonFiniteInput,
     Mapping(MappingError),
+    Motif(MotifError),
 }
 
 /// Integrate SOC (g C/kg) over cumulative fine-earth mass (g/cm²).
@@ -100,6 +102,87 @@ pub fn integral_gl4_z(
     Ok(STOCK_SCALE * total)
 }
 
+/// Integrate SOC × bulk density × fine-earth fraction over the supplied depth
+/// interval using GL3 on each piece split by the motifs' combined boundaries.
+///
+/// Motif boundaries are quadrature cuts, not support limits: the full caller
+/// interval is integrated without clipping. Reversed limits negate the result
+/// and equal limits return zero. The result is in Mg C/ha.
+pub fn stock_smooth_split(
+    soc: &Motif<'_>,
+    bd: &Motif<'_>,
+    rf: &Motif<'_>,
+    z_a: f64,
+    z_b: f64,
+) -> Result<f64, IntegrationError> {
+    for profile in [soc, bd, rf] {
+        profile.validate().map_err(IntegrationError::Motif)?;
+    }
+    if !z_a.is_finite() || !z_b.is_finite() {
+        return Err(IntegrationError::NonFiniteInput);
+    }
+    if z_a == z_b {
+        return Ok(0.0);
+    }
+
+    let (lower, upper, direction) = if z_a < z_b {
+        (z_a, z_b, 1.0)
+    } else {
+        (z_b, z_a, -1.0)
+    };
+    let boundaries = [soc.bounds, bd.bounds, rf.bounds];
+    let mut positions = [0; 3];
+    let mut left = lower;
+    let mut total = 0.0;
+    while let Some(right) = next_boundary(boundaries, &mut positions, lower, upper) {
+        total += gl3_stock_piece(left, right, soc, bd, rf);
+        left = right;
+    }
+    total += gl3_stock_piece(left, upper, soc, bd, rf);
+
+    Ok(STOCK_SCALE * direction * total)
+}
+
+/// Return the next distinct interior boundary from three sorted slices.
+///
+/// This streamed merge uses constant scratch space regardless of the number
+/// of transitions.
+fn next_boundary(
+    boundaries: [&[f64]; 3],
+    positions: &mut [usize; 3],
+    lower: f64,
+    upper: f64,
+) -> Option<f64> {
+    loop {
+        let mut next = f64::INFINITY;
+        for index in 0..boundaries.len() {
+            if let Some(&boundary) = boundaries[index].get(positions[index]) {
+                next = next.min(boundary);
+            }
+        }
+        if next >= upper {
+            return None;
+        }
+
+        for index in 0..boundaries.len() {
+            while boundaries[index].get(positions[index]) == Some(&next) {
+                positions[index] += 1;
+            }
+        }
+        let cut = next.max(lower).min(upper);
+        if cut > lower {
+            return Some(cut);
+        }
+    }
+}
+
+fn gl3_stock_piece(left: f64, right: f64, soc: &Motif<'_>, bd: &Motif<'_>, rf: &Motif<'_>) -> f64 {
+    gl3(left, right, |z| {
+        let fine_earth = (1.0 - motif::value(z, *rf)).clamp(0.0, 1.0);
+        motif::value(z, *soc) * motif::value(z, *bd) * fine_earth
+    })
+}
+
 fn validate_bounds(
     bounds: &[f32],
     segment_count: usize,
@@ -156,9 +239,22 @@ fn gl4(lower: f64, width: f64, integrand: impl Fn(f64) -> f64) -> f64 {
     width * (sum / 2.0)
 }
 
+const GL3_NODES: [f64; 3] = [-0.774_596_669_241_483_4, 0.0, 0.774_596_669_241_483_4];
+const GL3_WEIGHTS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
+
+fn gl3(left: f64, right: f64, integrand: impl Fn(f64) -> f64) -> f64 {
+    let half_width = 0.5 * right - 0.5 * left;
+    let midpoint = 0.5 * right + 0.5 * left;
+    let mut sum = 0.0;
+    for (node, weight) in GL3_NODES.into_iter().zip(GL3_WEIGHTS) {
+        sum += weight * integrand(midpoint + half_width * node);
+    }
+    half_width * sum
+}
+
 #[cfg(test)]
 mod tests {
-    use super::gl4;
+    use super::{gl3, gl4};
 
     #[test]
     fn gl4_integrates_monomials_through_degree_seven() {
