@@ -1,0 +1,37 @@
+# soilmotif-rs
+
+`soilmotif-rs` is a Rust library for modeling soil properties continuously with depth. Soil surveys often report one value per sampled horizon. A continuous profile lets you estimate a property at a particular depth or integrate it over an interval whose boundaries cut across those horizons.
+
+## What you can do
+
+- Fit equal-area splines to horizon observations, including profiles with unsampled gaps, or fit smooth sigmoid staircases to model gradual transitions.
+- Convert between geometric depth and cumulative fine-earth mass, and calculate soil organic carbon stocks for fixed-depth or equivalent-soil-mass intervals. Mass-weighted spline fitting in mass coordinates preserves the whole-profile stock when smoothing.
+- Model three-part compositions such as sand, silt, and clay in two isometric log-ratio (ILR) coordinates, then transform them back to proportions.
+- Integrate profiles represented by functional principal component scores using tabulated basis antiderivatives.
+
+## Use from Rust
+
+Add `soilmotif-core` as a path dependency in your project's `Cargo.toml`, adjusting the path relative to your manifest:
+
+```toml
+[dependencies]
+soilmotif-core = { path = "../soilmotif-rs/crates/soilmotif-core" }
+```
+
+For example, convert a sand, silt, and clay composition to ILR coordinates and back:
+
+```rust
+use soilmotif_core::ilr::{ilr_forward, ilr_inverse};
+
+fn main() {
+    let texture = [0.55, 0.30, 0.15]; // Sand, silt, clay fractions.
+    let coordinates = ilr_forward(texture).expect("positive texture fractions");
+    let recovered = ilr_inverse(coordinates).expect("finite ILR coordinates");
+
+    assert!((recovered[0] - texture[0]).abs() < 1e-12);
+}
+```
+
+The library provides scalar numerical routines. The R, Arrow, Zarr, and DuckDB integrations described in the [technical specification](planning/SPEC.md) are planned.
+
+For build, test, and repository navigation instructions, see [AGENTS.md](AGENTS.md).

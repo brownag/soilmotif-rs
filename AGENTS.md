@@ -1,0 +1,42 @@
+# AGENTS.md
+
+## Quick start
+
+Run from the repository root:
+
+```sh
+cargo build --workspace --locked
+cargo test --workspace --locked
+cargo fmt --all -- --check
+uv run --project reference pytest reference/tests -q
+```
+
+For a focused Rust check, run `cargo test -p soilmotif-core --test <test-target> --locked`, using a filename stem from `crates/soilmotif-core/tests/`.
+
+## Find things
+
+| Path | What to find |
+| --- | --- |
+| `Cargo.toml` | Workspace members and Rust toolchain requirements |
+| `crates/soilmotif-core/src/lib.rs` | Public Rust modules and shared types |
+| `crates/soilmotif-core/tests/` | Rust integration tests and fixture readers |
+| `reference/soilmotif_ref/` | Python numerical reference and fixture generators |
+| `reference/tests/` | Python reference tests |
+| `tests/golden/` | Shared numerical fixtures |
+| `planning/` | Goals, execution plans, task records, and numerical design notes |
+
+## Workflows
+
+For numerical changes, check the corresponding reference implementation and fixture provenance. Regenerate affected fixtures with their documented generator where available, inspect the resulting diffs, then run the relevant reference and Rust tests.
+
+For work organized into planning waves, use the execution plan for scope and acceptance checks, `planning/tasks/` for task records, and the matching state file for verification results.
+
+## Infrastructure
+
+- The workspace minimum is Rust 1.80. Use `cargo +1.80.0 test --workspace --locked` to check that baseline if the toolchain is installed.
+- Verify the `no_std` build with `cargo build -p soilmotif-core --target wasm32-unknown-unknown --locked` after installing that Rust target.
+- The Python reference requires Python 3.12 or later. Its dependencies and lockfile are under `reference/`.
+
+## References
+
+- [Architecture decision records](docs/decisions/README.md)
