@@ -36,7 +36,7 @@ pub mod motif;
 /// Allocation-free fitting of sigmoid-staircase motifs.
 pub mod motif_fit;
 
-/// Shared scalar depth-shape API, parameter layouts, and validation contract.
+/// Shared scalar depth-shape API, parameter layouts, validation contract, and typed dispatcher.
 pub mod shape;
 
 /// Allocation-free value evaluators for parametric shape families.

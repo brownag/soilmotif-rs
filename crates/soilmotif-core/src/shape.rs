@@ -48,6 +48,31 @@
 //! | `Minimax` | `4` | `[depth_min, width_min, depth_max, width_max]` |
 //! | `MonotoneCubicSpline` | `2 * k` (`k >= 2`) | `[depth_0, value_0, depth_1, value_1, ...]`, strictly increasing `depth`s |
 //! | `RestrictedCubicSpline` | `2 * k` (`k >= 2`) | `[depth_0, value_0, depth_1, value_1, ...]`, strictly increasing `depth`s |
+//!
+//! `Abrupt` Jacobians have as many columns as `params.len()` (1 or 2); every
+//! other family uses its fixed count, and spline Jacobians have `2 * k` columns.
+//!
+//! # Typed dispatch
+//!
+//! [`eval_shape`], [`shape_param_gradient`], and [`shape_depth_deriv`] are thin
+//! `match`es on [`ShapeKind`] (no strings, no allocation). They share one
+//! `scratch` slice argument: curve families ignore it (`&mut []` works), spline
+//! families validate it against [`shape_eval_scratch_len`] /
+//! [`shape_grad_scratch_len`]. Splines ignore `ascending` (they have no
+//! inversion; the R value dispatcher uses it only for direction validation),
+//! and [`shape_depth_deriv`] therefore takes no `ascending` argument.
+
+use crate::shape_curves::{
+    eval_abrupt, eval_exponential, eval_gradational, eval_minimax, eval_peak, eval_sigmoid,
+    eval_uniform, grad_abrupt, grad_exponential, grad_gradational, grad_minimax, grad_peak,
+    grad_sigmoid, grad_uniform,
+};
+use crate::shape_splines::{
+    eval_monotone_cubic_spline, eval_restricted_cubic_spline, monotone_cubic_spline_depth_deriv,
+    monotone_cubic_spline_param_jacobian, monotone_spline_scratch_len,
+    restricted_cubic_spline_depth_deriv, restricted_cubic_spline_param_jacobian,
+    restricted_spline_jacobian_scratch_len, restricted_spline_scratch_len,
+};
 
 /// Supported scalar depth-shape families.
 ///
@@ -248,4 +273,110 @@ pub fn validate_spline_knots(control_points: &[f64]) -> Result<usize, ShapeError
         }
     }
     Ok(knots)
+}
+
+/// Scratch length needed by [`eval_shape`] and [`shape_depth_deriv`] for
+/// `kind` with `params_len` parameters (`0` for curve families).
+pub const fn shape_eval_scratch_len(kind: ShapeKind, params_len: usize) -> usize {
+    match kind {
+        ShapeKind::MonotoneCubicSpline => monotone_spline_scratch_len(params_len / 2),
+        ShapeKind::RestrictedCubicSpline => restricted_spline_scratch_len(params_len / 2),
+        _ => 0,
+    }
+}
+
+/// Scratch length needed by [`shape_param_gradient`] for `kind` with
+/// `params_len` parameters (`0` for curve families).
+pub const fn shape_grad_scratch_len(kind: ShapeKind, params_len: usize) -> usize {
+    match kind {
+        ShapeKind::MonotoneCubicSpline => monotone_spline_scratch_len(params_len / 2),
+        ShapeKind::RestrictedCubicSpline => restricted_spline_jacobian_scratch_len(params_len / 2),
+        _ => 0,
+    }
+}
+
+/// Evaluate shape `kind` at `depths` into `out[..depths.len()]`.
+///
+/// `Sigmoid` and `WettingFront` share one evaluator. Curves honor `ascending`
+/// (`!ascending` gives `1 - value`) and ignore `scratch`; splines ignore
+/// `ascending` and require [`shape_eval_scratch_len`] scratch. On `Err` no
+/// output is modified.
+pub fn eval_shape(
+    kind: ShapeKind,
+    depths: &[f64],
+    params: &[f64],
+    ascending: bool,
+    out: &mut [f64],
+    scratch: &mut [f64],
+) -> Result<(), ShapeError> {
+    match kind {
+        ShapeKind::Uniform => eval_uniform(depths, params, ascending, out),
+        ShapeKind::Gradational => eval_gradational(depths, params, ascending, out),
+        ShapeKind::Exponential => eval_exponential(depths, params, ascending, out),
+        ShapeKind::Sigmoid | ShapeKind::WettingFront => {
+            eval_sigmoid(depths, params, ascending, out)
+        }
+        ShapeKind::Abrupt => eval_abrupt(depths, params, ascending, out),
+        ShapeKind::Peak => eval_peak(depths, params, ascending, out),
+        ShapeKind::Minimax => eval_minimax(depths, params, ascending, out),
+        ShapeKind::MonotoneCubicSpline => eval_monotone_cubic_spline(depths, params, out, scratch),
+        ShapeKind::RestrictedCubicSpline => {
+            eval_restricted_cubic_spline(depths, params, out, scratch)
+        }
+    }
+}
+
+/// Parameter Jacobian of shape `kind`, row-major `out_grad[i * p + j]` with
+/// `p = params.len()` (see [`jacobian_index`]).
+///
+/// Same `ascending`/`scratch` conventions as [`eval_shape`], with scratch
+/// sized by [`shape_grad_scratch_len`]. On `Err` no output is modified.
+pub fn shape_param_gradient(
+    kind: ShapeKind,
+    depths: &[f64],
+    params: &[f64],
+    ascending: bool,
+    out_grad: &mut [f64],
+    scratch: &mut [f64],
+) -> Result<(), ShapeError> {
+    match kind {
+        ShapeKind::Uniform => grad_uniform(depths, params, ascending, out_grad),
+        ShapeKind::Gradational => grad_gradational(depths, params, ascending, out_grad),
+        ShapeKind::Exponential => grad_exponential(depths, params, ascending, out_grad),
+        ShapeKind::Sigmoid | ShapeKind::WettingFront => {
+            grad_sigmoid(depths, params, ascending, out_grad)
+        }
+        ShapeKind::Abrupt => grad_abrupt(depths, params, ascending, out_grad),
+        ShapeKind::Peak => grad_peak(depths, params, ascending, out_grad),
+        ShapeKind::Minimax => grad_minimax(depths, params, ascending, out_grad),
+        ShapeKind::MonotoneCubicSpline => {
+            monotone_cubic_spline_param_jacobian(depths, params, out_grad, scratch)
+        }
+        ShapeKind::RestrictedCubicSpline => {
+            restricted_cubic_spline_param_jacobian(depths, params, out_grad, scratch)
+        }
+    }
+}
+
+/// Depth derivative `d value / d depth` for spline kinds, written to
+/// `out[..depths.len()]`; scratch sized by [`shape_eval_scratch_len`].
+///
+/// Every non-spline kind returns [`ShapeError::UnsupportedShape`] without
+/// touching `out`.
+pub fn shape_depth_deriv(
+    kind: ShapeKind,
+    depths: &[f64],
+    params: &[f64],
+    out: &mut [f64],
+    scratch: &mut [f64],
+) -> Result<(), ShapeError> {
+    match kind {
+        ShapeKind::MonotoneCubicSpline => {
+            monotone_cubic_spline_depth_deriv(depths, params, out, scratch)
+        }
+        ShapeKind::RestrictedCubicSpline => {
+            restricted_cubic_spline_depth_deriv(depths, params, out, scratch)
+        }
+        _ => Err(ShapeError::UnsupportedShape),
+    }
 }
