@@ -1,6 +1,6 @@
-//! Allocation-free Levenberg–Marquardt fitting for horizon-mean motifs.
+//! Allocation-free Levenberg–Marquardt fitting for sigmoid-staircase motifs.
 
-use crate::motif::{integral, Motif, MotifError};
+use crate::motif::{evaluate, integral, Motif, MotifError};
 
 const MAX_INV_SIGMA: f64 = 1e6;
 const FD_SCALE: f64 = 1e-5;
@@ -19,7 +19,7 @@ pub struct MotifParams<const MAX_H: usize> {
     pub len: usize,
 }
 
-/// Controls the horizon-mean Levenberg–Marquardt fit.
+/// Controls the Levenberg–Marquardt motif fit.
 ///
 /// `rel_tolerance` must be positive and finite. A zero iteration limit returns
 /// the initial cost and unchanged parameters.
@@ -28,6 +28,19 @@ pub struct MotifFitOptions {
     pub fix_geometry: bool,
     pub max_iterations: u32,
     pub rel_tolerance: f64,
+}
+
+/// Observation data accepted by [`fit_motif_1d`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MotifObservations<'a> {
+    /// Mean values over depth intervals.
+    HorizonMeans {
+        tops: &'a [f64],
+        bottoms: &'a [f64],
+        means: &'a [f64],
+    },
+    /// Point values at arbitrary depths.
+    DepthPoints { z: &'a [f64], values: &'a [f64] },
 }
 
 /// Outcome and final unweighted sum-of-squared residuals of a fit.
@@ -46,10 +59,51 @@ pub fn fit_horizon_means<const MAX_H: usize>(
     means: &[f64],
     options: MotifFitOptions,
 ) -> Result<MotifFitReport, MotifError> {
-    validate::<MAX_H>(params, tops, bottoms, means, options)?;
-    let domain = observation_domain(tops, bottoms);
+    fit_observations(
+        params,
+        MotifObservations::HorizonMeans {
+            tops,
+            bottoms,
+            means,
+        },
+        options,
+    )
+}
+
+/// Fit a motif to depth-point observations.
+pub fn fit_depth_points<const MAX_H: usize>(
+    params: &mut MotifParams<MAX_H>,
+    z: &[f64],
+    observations: &[f64],
+    options: MotifFitOptions,
+) -> Result<MotifFitReport, MotifError> {
+    fit_observations(
+        params,
+        MotifObservations::DepthPoints {
+            z,
+            values: observations,
+        },
+        options,
+    )
+}
+
+/// Fit a motif to horizon means or depth-point observations.
+pub fn fit_motif_1d<const MAX_H: usize>(
+    params: &mut MotifParams<MAX_H>,
+    observations: MotifObservations<'_>,
+    options: MotifFitOptions,
+) -> Result<MotifFitReport, MotifError> {
+    fit_observations(params, observations, options)
+}
+
+fn fit_observations<const MAX_H: usize>(
+    params: &mut MotifParams<MAX_H>,
+    observations: MotifObservations<'_>,
+    options: MotifFitOptions,
+) -> Result<MotifFitReport, MotifError> {
+    validate::<MAX_H>(params, observations, options)?;
     let mut current = *params;
-    let mut cost = objective(&current, tops, bottoms, means)?;
+    let mut cost = objective(&current, observations)?;
     let convergence_cost = options.rel_tolerance * options.rel_tolerance * cost.max(1.0);
     if cost == 0.0 {
         return Ok(MotifFitReport::Converged {
@@ -68,9 +122,7 @@ pub fn fit_horizon_means<const MAX_H: usize>(
             let mut rhs = [[0.0; MAX_H]; 3];
             accumulate_normal_equations(
                 &current,
-                tops,
-                bottoms,
-                means,
+                observations,
                 options.fix_geometry,
                 &mut normal,
                 &mut rhs,
@@ -96,8 +148,8 @@ pub fn fit_horizon_means<const MAX_H: usize>(
                     set_parameter(&mut candidate, slot, value + delta);
                 }
                 clamp_widths(&mut candidate);
-                if valid_trial(&candidate, domain) {
-                    if let Ok(candidate_cost) = objective(&candidate, tops, bottoms, means) {
+                if valid_trial(&candidate, observations.domain()) {
+                    if let Ok(candidate_cost) = objective(&candidate, observations) {
                         if candidate_cost.is_finite() && candidate_cost < cost {
                             accepted = Some((candidate, candidate_cost));
                             break;
@@ -111,18 +163,20 @@ pub fn fit_horizon_means<const MAX_H: usize>(
         if let Some((candidate, candidate_cost)) = accepted {
             current = candidate;
             cost = candidate_cost;
-            *params = current;
             let iterations = iteration + 1;
             if cost == 0.0 || cost <= convergence_cost {
+                *params = current;
                 return Ok(MotifFitReport::Converged { iterations, cost });
             }
         } else {
             if cost <= convergence_cost {
+                *params = current;
                 return Ok(MotifFitReport::Converged {
                     iterations: iteration + 1,
                     cost,
                 });
             }
+            *params = current;
             return Ok(MotifFitReport::MaxIterations {
                 iterations: iteration + 1,
                 cost,
@@ -130,6 +184,7 @@ pub fn fit_horizon_means<const MAX_H: usize>(
         }
     }
 
+    *params = current;
     Ok(MotifFitReport::MaxIterations {
         iterations: options.max_iterations,
         cost,
@@ -138,37 +193,19 @@ pub fn fit_horizon_means<const MAX_H: usize>(
 
 fn validate<const MAX_H: usize>(
     params: &MotifParams<MAX_H>,
-    tops: &[f64],
-    bottoms: &[f64],
-    means: &[f64],
+    observations: MotifObservations<'_>,
     options: MotifFitOptions,
 ) -> Result<(), MotifError> {
     if MAX_H < 2 || params.len == 0 || params.len > MAX_H {
         return Err(MotifError::InvalidDimensions);
     }
-    if tops.is_empty() || tops.len() != bottoms.len() || tops.len() != means.len() {
-        return Err(MotifError::InvalidDimensions);
-    }
-    if !options.rel_tolerance.is_finite()
-        || !tops
-            .iter()
-            .chain(bottoms)
-            .chain(means)
-            .all(|value| value.is_finite())
-    {
+    observations.validate()?;
+    if !options.rel_tolerance.is_finite() {
         return Err(MotifError::NonFiniteInput);
     }
     if options.rel_tolerance <= 0.0 {
         return Err(MotifError::InvalidFitOptions);
     }
-    if tops
-        .iter()
-        .zip(bottoms)
-        .any(|(&top, &bottom)| top >= bottom)
-    {
-        return Err(MotifError::InvalidFitData);
-    }
-
     let transition_count = params.len - 1;
     let motif = Motif {
         vals: &params.values[..params.len],
@@ -182,7 +219,7 @@ fn validate<const MAX_H: usize>(
     if motif.inv_sigma.iter().any(|&width| width > MAX_INV_SIGMA) {
         return Err(MotifError::InvalidWidth);
     }
-    let domain = observation_domain(tops, bottoms);
+    let domain = observations.domain();
     if motif
         .bounds
         .iter()
@@ -190,58 +227,125 @@ fn validate<const MAX_H: usize>(
     {
         return Err(MotifError::InvalidGeometry);
     }
-    if objective(params, tops, bottoms, means)?.is_finite() {
+    if objective(params, observations)?.is_finite() {
         Ok(())
     } else {
         Err(MotifError::NonFiniteInput)
     }
 }
 
-fn observation_domain(tops: &[f64], bottoms: &[f64]) -> (f64, f64) {
-    let mut low = tops[0];
-    let mut high = bottoms[0];
-    for (&top, &bottom) in tops.iter().zip(bottoms) {
-        low = low.min(top);
-        high = high.max(bottom);
+impl MotifObservations<'_> {
+    fn validate(self) -> Result<(), MotifError> {
+        match self {
+            Self::HorizonMeans {
+                tops,
+                bottoms,
+                means,
+            } => {
+                if tops.is_empty() || tops.len() != bottoms.len() || tops.len() != means.len() {
+                    return Err(MotifError::InvalidDimensions);
+                }
+                if !tops
+                    .iter()
+                    .chain(bottoms)
+                    .chain(means)
+                    .all(|value| value.is_finite())
+                {
+                    return Err(MotifError::NonFiniteInput);
+                }
+                if tops
+                    .iter()
+                    .zip(bottoms)
+                    .any(|(&top, &bottom)| top >= bottom)
+                {
+                    return Err(MotifError::InvalidFitData);
+                }
+            }
+            Self::DepthPoints { z, values } => {
+                if z.is_empty() || z.len() != values.len() {
+                    return Err(MotifError::InvalidDimensions);
+                }
+                if !z.iter().chain(values).all(|value| value.is_finite()) {
+                    return Err(MotifError::NonFiniteInput);
+                }
+            }
+        }
+        Ok(())
     }
-    (low, high)
+
+    fn len(self) -> usize {
+        match self {
+            Self::HorizonMeans { tops, .. } => tops.len(),
+            Self::DepthPoints { z, .. } => z.len(),
+        }
+    }
+
+    fn domain(self) -> (f64, f64) {
+        match self {
+            Self::HorizonMeans { tops, bottoms, .. } => {
+                let mut low = tops[0];
+                let mut high = bottoms[0];
+                for (&top, &bottom) in tops.iter().zip(bottoms) {
+                    low = low.min(top);
+                    high = high.max(bottom);
+                }
+                (low, high)
+            }
+            Self::DepthPoints { z, .. } => {
+                let mut low = z[0];
+                let mut high = z[0];
+                for &depth in z.iter().skip(1) {
+                    low = low.min(depth);
+                    high = high.max(depth);
+                }
+                (low, high)
+            }
+        }
+    }
+
+    fn residual<const MAX_H: usize>(
+        self,
+        params: &MotifParams<MAX_H>,
+        index: usize,
+    ) -> Result<f64, MotifError> {
+        let transitions = params.len - 1;
+        let motif = Motif {
+            vals: &params.values[..params.len],
+            bounds: &params.bounds[..transitions],
+            inv_sigma: &params.inv_sigma[..transitions],
+        };
+        let residual = match self {
+            Self::HorizonMeans {
+                tops,
+                bottoms,
+                means,
+            } => {
+                integral(tops[index], bottoms[index], motif)? / (bottoms[index] - tops[index])
+                    - means[index]
+            }
+            Self::DepthPoints { z, values } => evaluate(z[index], motif)? - values[index],
+        };
+        if residual.is_finite() {
+            Ok(residual)
+        } else {
+            Err(MotifError::NonFiniteInput)
+        }
+    }
 }
 
 fn objective<const MAX_H: usize>(
     params: &MotifParams<MAX_H>,
-    tops: &[f64],
-    bottoms: &[f64],
-    means: &[f64],
+    observations: MotifObservations<'_>,
 ) -> Result<f64, MotifError> {
     let mut cost = 0.0;
-    for index in 0..tops.len() {
-        let residual = residual(params, tops[index], bottoms[index], means[index])?;
+    for index in 0..observations.len() {
+        let residual = observations.residual(params, index)?;
         cost += residual * residual;
         if !cost.is_finite() {
             return Err(MotifError::NonFiniteInput);
         }
     }
     Ok(cost)
-}
-
-fn residual<const MAX_H: usize>(
-    params: &MotifParams<MAX_H>,
-    top: f64,
-    bottom: f64,
-    mean: f64,
-) -> Result<f64, MotifError> {
-    let transitions = params.len - 1;
-    let motif = Motif {
-        vals: &params.values[..params.len],
-        bounds: &params.bounds[..transitions],
-        inv_sigma: &params.inv_sigma[..transitions],
-    };
-    let value = integral(top, bottom, motif)? / (bottom - top) - mean;
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(MotifError::NonFiniteInput)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -334,34 +438,26 @@ fn perturbed_residual<const MAX_H: usize>(
     params: &MotifParams<MAX_H>,
     slot: Slot,
     delta: f64,
-    top: f64,
-    bottom: f64,
-    mean: f64,
+    observations: MotifObservations<'_>,
+    index: usize,
 ) -> Result<f64, MotifError> {
     let mut perturbed = *params;
     set_parameter(&mut perturbed, slot, get_parameter(params, slot) + delta);
-    residual(&perturbed, top, bottom, mean)
+    observations.residual(&perturbed, index)
 }
 
 fn accumulate_normal_equations<const MAX_H: usize>(
     params: &MotifParams<MAX_H>,
-    tops: &[f64],
-    bottoms: &[f64],
-    means: &[f64],
+    observations: MotifObservations<'_>,
     fix_geometry: bool,
     normal: &mut [[[f64; MAX_H]; MAX_H]; 9],
     rhs: &mut [[f64; MAX_H]; 3],
 ) -> Result<(), MotifError> {
     let count = parameter_count(params, fix_geometry);
-    let domain = observation_domain(tops, bottoms);
+    let domain = observations.domain();
 
-    for observation in 0..tops.len() {
-        let base = residual(
-            params,
-            tops[observation],
-            bottoms[observation],
-            means[observation],
-        )?;
+    for observation in 0..observations.len() {
+        let base = observations.residual(params, observation)?;
         let mut derivatives = [[0.0; MAX_H]; 3];
         for parameter in 0..count {
             let slot = parameter_slot(params, parameter, fix_geometry);
@@ -370,42 +466,14 @@ fn accumulate_normal_equations<const MAX_H: usize>(
                 return Err(MotifError::InvalidGeometry);
             }
             let derivative = if central {
-                let plus = perturbed_residual(
-                    params,
-                    slot,
-                    step,
-                    tops[observation],
-                    bottoms[observation],
-                    means[observation],
-                )?;
-                let minus = perturbed_residual(
-                    params,
-                    slot,
-                    -step,
-                    tops[observation],
-                    bottoms[observation],
-                    means[observation],
-                )?;
+                let plus = perturbed_residual(params, slot, step, observations, observation)?;
+                let minus = perturbed_residual(params, slot, -step, observations, observation)?;
                 (plus - minus) / (2.0 * step)
             } else if get_parameter(params, slot) <= MAX_INV_SIGMA / 2.0 {
-                let plus = perturbed_residual(
-                    params,
-                    slot,
-                    step,
-                    tops[observation],
-                    bottoms[observation],
-                    means[observation],
-                )?;
+                let plus = perturbed_residual(params, slot, step, observations, observation)?;
                 (plus - base) / step
             } else {
-                let minus = perturbed_residual(
-                    params,
-                    slot,
-                    -step,
-                    tops[observation],
-                    bottoms[observation],
-                    means[observation],
-                )?;
+                let minus = perturbed_residual(params, slot, -step, observations, observation)?;
                 (base - minus) / step
             };
             if !derivative.is_finite() {
