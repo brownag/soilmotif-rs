@@ -1,0 +1,61 @@
+{
+  "module": "fpca",
+  "generated_by": "soilmotif_ref.fpca",
+  "cases": [
+    {
+      "name": "linear_antiderivatives",
+      "spec_ref": "planning/SPEC.md:129",
+      "function": "integral",
+      "inputs": {
+        "scores": [
+          2.0,
+          -0.5
+        ],
+        "phi_antideriv_table": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.5
+          ]
+        ],
+        "z_grid": [
+          0.0,
+          1.0
+        ],
+        "z0": 0.2,
+        "z1": 0.8
+      },
+      "expected": 1.0500000000000003,
+      "rtol": 1e-12,
+      "atol": 1e-14
+    },
+    {
+      "name": "zero_length",
+      "spec_ref": "planning/SPEC.md:129",
+      "function": "integral",
+      "inputs": {
+        "scores": [
+          1.0
+        ],
+        "phi_antideriv_table": [
+          [
+            0.0,
+            1.0
+          ]
+        ],
+        "z_grid": [
+          0.0,
+          1.0
+        ],
+        "z0": 0.4,
+        "z1": 0.4
+      },
+      "expected": 0.0,
+      "rtol": 1e-12,
+      "atol": 1e-14
+    }
+  ]
+}
