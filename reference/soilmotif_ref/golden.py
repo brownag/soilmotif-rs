@@ -11,9 +11,9 @@ _GOLDEN_DIR = Path(__file__).resolve().parents[2] / "tests" / "golden"
 
 def _json_value(value):
     if isinstance(value, np.ndarray):
-        return [_json_value(item) for item in value.tolist()]
+        return _json_value(value.tolist())
     if isinstance(value, np.generic):
-        return _json_value(value.item())
+        return float(value)
     if isinstance(value, dict):
         return {key: _json_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):

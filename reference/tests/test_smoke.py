@@ -9,7 +9,12 @@ def test_golden_round_trip(tmp_path, monkeypatch):
         "name": "smoke",
         "spec_ref": "SPEC.md:1",
         "function": "identity",
-        "inputs": {"values": np.array([1, 2])},
+        "inputs": {
+            "values": np.array([1, 2]),
+            "zero_dim": np.array(1.5),
+            "integer_scalar": np.int64(7),
+            "longdouble_scalar": np.longdouble("1.25"),
+        },
         "expected": np.float64(3),
         "rtol": 1e-12,
         "atol": 0.0,
@@ -20,6 +25,10 @@ def test_golden_round_trip(tmp_path, monkeypatch):
     loaded = golden.load_golden("smoke")
 
     assert loaded["cases"][0]["inputs"]["values"] == [1, 2]
+    assert loaded["cases"][0]["inputs"]["zero_dim"] == 1.5
+    assert loaded["cases"][0]["inputs"]["integer_scalar"] == 7.0
+    assert loaded["cases"][0]["inputs"]["longdouble_scalar"] == 1.25
+    assert isinstance(loaded["cases"][0]["inputs"]["integer_scalar"], float)
     assert loaded["cases"][0]["expected"] == 3.0
 
 
