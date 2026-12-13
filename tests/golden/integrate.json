@@ -1,0 +1,332 @@
+{
+  "module": "integrate",
+  "generated_by": "soilmotif_ref.integrate",
+  "cases": [
+    {
+      "name": "mass_partial",
+      "spec_ref": "SPEC.md:55",
+      "function": "stock_mass_space",
+      "inputs": {
+        "segments_m": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_m": [
+          0,
+          5,
+          12,
+          12
+        ],
+        "m_a": 2,
+        "m_b": 10
+      },
+      "expected": 7.3983333333333325,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "mass_below_bedrock",
+      "spec_ref": "SPEC.md:203",
+      "function": "stock_mass_space",
+      "inputs": {
+        "segments_m": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_m": [
+          0,
+          5,
+          12,
+          12
+        ],
+        "m_a": 12,
+        "m_b": 20
+      },
+      "expected": 0.0,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "fixed_depth_partial",
+      "spec_ref": "SPEC.md:101",
+      "function": "stock_fixed_depth_from_mass",
+      "inputs": {
+        "segments_m": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_m": [
+          0,
+          5,
+          12,
+          12
+        ],
+        "bounds_z": [
+          [
+            0,
+            5
+          ],
+          [
+            5,
+            8
+          ],
+          [
+            8,
+            14
+          ],
+          [
+            14,
+            14
+          ]
+        ],
+        "dm": [
+          4,
+          0,
+          8,
+          0
+        ],
+        "z_a": 2,
+        "z_b": 12
+      },
+      "expected": 7.188630617283948,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "fixed_depth_pure_rock",
+      "spec_ref": "SPEC.md:108",
+      "function": "stock_fixed_depth_from_mass",
+      "inputs": {
+        "segments_m": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_m": [
+          0,
+          5,
+          12,
+          12
+        ],
+        "bounds_z": [
+          [
+            0,
+            5
+          ],
+          [
+            5,
+            8
+          ],
+          [
+            8,
+            14
+          ],
+          [
+            14,
+            14
+          ]
+        ],
+        "dm": [
+          4,
+          0,
+          8,
+          0
+        ],
+        "z_a": 5,
+        "z_b": 8
+      },
+      "expected": 0.0,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "gl4_partial",
+      "spec_ref": "SPEC.md:56",
+      "function": "integral_gl4_z",
+      "inputs": {
+        "soc_segments_z": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bd_segments_z": [
+          [
+            1,
+            0.04,
+            0.002
+          ],
+          [
+            1.5,
+            0.03,
+            0.001
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "rf_segments_z": [
+          [
+            0.1,
+            0.02,
+            0.001
+          ],
+          [
+            0.2,
+            0.01,
+            -0.001
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_z": [
+          0,
+          5,
+          14,
+          14
+        ],
+        "z_a": 2,
+        "z_b": 12
+      },
+      "expected": 10.874733023761905,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "gl4_below_bedrock",
+      "spec_ref": "SPEC.md:203",
+      "function": "integral_gl4_z",
+      "inputs": {
+        "soc_segments_z": [
+          [
+            12,
+            -1,
+            0.1
+          ],
+          [
+            8,
+            0.5,
+            -0.04
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bd_segments_z": [
+          [
+            1,
+            0.04,
+            0.002
+          ],
+          [
+            1.5,
+            0.03,
+            0.001
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "rf_segments_z": [
+          [
+            0.1,
+            0.02,
+            0.001
+          ],
+          [
+            0.2,
+            0.01,
+            -0.001
+          ],
+          [
+            99,
+            99,
+            99
+          ]
+        ],
+        "bounds_z": [
+          0,
+          5,
+          14,
+          14
+        ],
+        "z_a": 14,
+        "z_b": 20
+      },
+      "expected": 0.0,
+      "rtol": 1e-12,
+      "atol": 1e-12
+    }
+  ]
+}
