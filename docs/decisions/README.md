@@ -12,3 +12,4 @@ Only decisions that are costly to reverse. Each record states the decision; curr
 | [0006](0006-typed-enum-shape-dispatch.md) | Typed Enum Dispatch for Shape Families | Proposed | 2026-12-13 | - | - |
 | [0007](0007-adapter-ffi-behind-feature.md) | Adapter Crates Keep Host FFI Behind a Feature over Plain-Rust Logic | Proposed | 2026-12-13 | - | - |
 | [0008](0008-workspace-source-of-truth-generated-host-copies.md) | soilmotif-rs Is the Source of Truth; Host Packages Carry Generated Copies | Proposed | 2026-12-13 | - | - |
+| [0009](0009-host-vendored-offline-builds.md) | Host Packages Vendor Third-Party Crates as a Generated Build Artifact | Proposed | 2026-12-13 | - | - |
