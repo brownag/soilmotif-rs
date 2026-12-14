@@ -143,7 +143,7 @@ pub struct TextureIlrSpec {
 /// Shared fPCA eigenfunctions (`phi`) and antiderivatives (`Phi`) for `fpca` encodings.
 ///
 /// Both `phi` and `big_phi` (`"Phi"` in JSON) are stored row-major as `K x G`,
-/// where `G = z_grid.len() >= 2` and `K` is the number of basis functions.
+/// where `G = z_grid.len() >= 2` and `K >= 1` is the number of basis functions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BasisTableSpec {
     pub z_grid: Vec<f64>,
@@ -177,6 +177,11 @@ impl BasisTableSpec {
                 self.phi.len(),
                 self.big_phi.len()
             )));
+        }
+        if self.big_phi.is_empty() {
+            return Err(ZarrError::InvalidBasisTable(
+                "basis table must contain at least one basis function".to_string(),
+            ));
         }
         if self.big_phi.len() % g != 0 {
             return Err(ZarrError::InvalidBasisTable(format!(

@@ -136,7 +136,7 @@ fn fpca_basis_tables_roundtrip_and_core_integration() {
         basis_tables: Some(basis_tables),
     };
 
-    let attrs = meta
+    let mut attrs = meta
         .to_group_attributes()
         .expect("serialize fpca attributes");
     let soilmotif_json = attrs.get("soilmotif").expect("soilmotif key");
@@ -158,6 +158,23 @@ fn fpca_basis_tables_roundtrip_and_core_integration() {
     let core_ref = table.as_core_ref().expect("core BasisTableRef");
     let stock = integral(core_ref, &[2.0, 1.0], 0.0, 20.0).expect("fpca integral");
     assert!((stock - 60.0).abs() < 1e-12);
+
+    let table_json = &mut attrs.get_mut("soilmotif").expect("soilmotif key")["basis_tables"]["soc"];
+    table_json["phi"] = Value::Array(vec![]);
+    table_json["Phi"] = Value::Array(vec![]);
+    let err = SoilmotifMetadata::from_group_attributes(&attrs).unwrap_err();
+    assert!(matches!(err, ZarrError::InvalidBasisTable(msg) if msg.starts_with("property 'soc':")));
+}
+
+#[test]
+fn empty_fpca_basis_table_is_invalid() {
+    let table = BasisTableSpec {
+        z_grid: vec![0.0, 10.0, 20.0],
+        phi: vec![],
+        big_phi: vec![],
+    };
+    let err = table.validate().unwrap_err();
+    assert!(matches!(err, ZarrError::InvalidBasisTable(_)));
 }
 
 #[test]
