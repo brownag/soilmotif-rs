@@ -26,3 +26,4 @@ After the last sync, the host package vendors every third-party crate into one c
 ## Notes
 * 2026-12-13: In {soilmotif}, run `make sync`, then `make vendor` (`tools/vendor-rust.sh`), then `R CMD build`. The archive is `src/rust/vendor.tar.xz`, about 7 MB. `inst/AUTHORS` is generated and transliterated to ASCII. Cargo finds `.cargo/config.toml` from its working directory, so Makevars runs cargo from `src/rust`.
 * 2026-12-13: Plan 6 removed tokio and OpenBLAS from the legacy adapter partly to keep the vendored set small.
+* 2026-12-13: Plan 7 (G19b, `6398c77`, `d89fab9`) dropped `nalgebra`, `serde`, and `argmin` default features from `soilmotif-r`, cutting `cargo tree -p soilmotif-r --features ffi -e normal` from 155 to 80 lines (-29 lockfile packages) and trimming `{soilmotif}/inst/AUTHORS` by 260 lines.
