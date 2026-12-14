@@ -10,7 +10,10 @@
 //! - Optimizer: Custom optimization with argmin framework prepared for Phase 3
 //! - Flexibility: New objectives can be added without touching optimizer code
 
-use crate::objective::{mae, r_squared, rmse, sse};
+use crate::objective::{
+    bounded_error, huber_loss, mae, ordinal_error, quantile_loss, r_squared, rmse, sse,
+    weighted_rmse,
+};
 use crate::shape_functions::{eval_shape, eval_shape_gradient};
 use argmin::core::*;
 use argmin::solver::linesearch::MoreThuenteLineSearch;
@@ -463,33 +466,13 @@ pub struct WeightedRMSE {
 
 impl ObjectiveFunction for WeightedRMSE {
     fn cost(&self, observed: &[f64], predicted: &[f64], depths: &[f64]) -> f64 {
-        assert_eq!(
-            observed.len(),
-            predicted.len(),
-            "observed and predicted must have same length"
-        );
-        assert_eq!(
-            observed.len(),
-            depths.len(),
-            "observed and depths must have same length"
-        );
-
-        let _n = observed.len() as f64;
-        let mut weighted_sum_sq = 0.0;
-        let mut sum_weights = 0.0;
-
-        for i in 0..observed.len() {
-            let weight = (-self.weight_factor * (depths[i] - self.target_depth).powi(2)).exp();
-            let residual_sq = (observed[i] - predicted[i]).powi(2);
-            weighted_sum_sq += weight * residual_sq;
-            sum_weights += weight;
-        }
-
-        if sum_weights > 0.0 {
-            (weighted_sum_sq / sum_weights).sqrt()
-        } else {
-            0.0
-        }
+        weighted_rmse(
+            observed,
+            predicted,
+            depths,
+            self.target_depth,
+            self.weight_factor,
+        )
     }
 
     fn name(&self) -> &'static str {
@@ -505,28 +488,14 @@ pub struct OrdinalError {
 }
 
 impl ObjectiveFunction for OrdinalError {
-    fn cost(&self, observed: &[f64], predicted: &[f64], _depths: &[f64]) -> f64 {
-        assert_eq!(
-            observed.len(),
-            predicted.len(),
-            "observed and predicted must have same length"
-        );
-
-        let n = observed.len() as f64;
-        let mut total_cost = 0.0;
-
-        for i in 0..observed.len() {
-            let residual = observed[i] - predicted[i];
-            if residual > 0.0 {
-                // Under-prediction: predicted < observed
-                total_cost += self.underpredict_penalty * residual.abs();
-            } else {
-                // Over-prediction: predicted > observed
-                total_cost += self.overpredict_penalty * residual.abs();
-            }
-        }
-
-        total_cost / n
+    fn cost(&self, observed: &[f64], predicted: &[f64], depths: &[f64]) -> f64 {
+        ordinal_error(
+            observed,
+            predicted,
+            depths,
+            self.underpredict_penalty,
+            self.overpredict_penalty,
+        )
     }
 
     fn name(&self) -> &'static str {
@@ -543,32 +512,15 @@ pub struct BoundedError {
 }
 
 impl ObjectiveFunction for BoundedError {
-    fn cost(&self, observed: &[f64], predicted: &[f64], _depths: &[f64]) -> f64 {
-        assert_eq!(
-            observed.len(),
-            predicted.len(),
-            "observed and predicted must have same length"
-        );
-
-        let n = observed.len() as f64;
-        let mut total_cost = 0.0;
-
-        for i in 0..observed.len() {
-            let residual = observed[i] - predicted[i];
-            let residual_sq = residual.powi(2);
-
-            // Check if prediction is out of bounds
-            let pred = predicted[i];
-            if pred < self.obs_min || pred > self.obs_max {
-                // Apply penalty for out-of-bounds prediction
-                total_cost += self.penalty_factor * residual_sq;
-            } else {
-                // Normal squared error
-                total_cost += residual_sq;
-            }
-        }
-
-        (total_cost / n).sqrt()
+    fn cost(&self, observed: &[f64], predicted: &[f64], depths: &[f64]) -> f64 {
+        bounded_error(
+            observed,
+            predicted,
+            depths,
+            self.obs_min,
+            self.obs_max,
+            self.penalty_factor,
+        )
     }
 
     fn name(&self) -> &'static str {
@@ -583,28 +535,8 @@ pub struct HuberLoss {
 }
 
 impl ObjectiveFunction for HuberLoss {
-    fn cost(&self, observed: &[f64], predicted: &[f64], _depths: &[f64]) -> f64 {
-        assert_eq!(
-            observed.len(),
-            predicted.len(),
-            "observed and predicted must have same length"
-        );
-
-        let n = observed.len() as f64;
-        let mut total_cost = 0.0;
-
-        for i in 0..observed.len() {
-            let residual = (observed[i] - predicted[i]).abs();
-            if residual <= self.delta {
-                // Quadratic loss for small residuals
-                total_cost += 0.5 * residual.powi(2);
-            } else {
-                // Linear loss for large residuals
-                total_cost += self.delta * residual - 0.5 * self.delta.powi(2);
-            }
-        }
-
-        total_cost / n
+    fn cost(&self, observed: &[f64], predicted: &[f64], depths: &[f64]) -> f64 {
+        huber_loss(observed, predicted, depths, self.delta)
     }
 
     fn name(&self) -> &'static str {
@@ -619,32 +551,8 @@ pub struct QuantileLoss {
 }
 
 impl ObjectiveFunction for QuantileLoss {
-    fn cost(&self, observed: &[f64], predicted: &[f64], _depths: &[f64]) -> f64 {
-        assert_eq!(
-            observed.len(),
-            predicted.len(),
-            "observed and predicted must have same length"
-        );
-        assert!(
-            self.quantile > 0.0 && self.quantile < 1.0,
-            "quantile must be between 0 and 1"
-        );
-
-        let n = observed.len() as f64;
-        let mut total_cost = 0.0;
-
-        for i in 0..observed.len() {
-            let residual = observed[i] - predicted[i];
-            if residual > 0.0 {
-                // Under-prediction penalty
-                total_cost += self.quantile * residual;
-            } else {
-                // Over-prediction penalty
-                total_cost += (1.0 - self.quantile) * residual.abs();
-            }
-        }
-
-        total_cost / n
+    fn cost(&self, observed: &[f64], predicted: &[f64], depths: &[f64]) -> f64 {
+        quantile_loss(observed, predicted, depths, self.quantile)
     }
 
     fn name(&self) -> &'static str {
@@ -1916,11 +1824,7 @@ pub fn optimize_with_uncertainty(
                 };
 
                 let sigma2 = if predicted.len() == observed.len() {
-                    let rss: f64 = observed
-                        .iter()
-                        .zip(&predicted)
-                        .map(|(o, p)| (o - p).powi(2))
-                        .sum();
+                    let rss = sse(observed, &predicted);
                     let dof = (observed.len() - result.params.len()).max(1) as f64;
                     rss / dof
                 } else {
