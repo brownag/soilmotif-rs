@@ -32,6 +32,6 @@ fn main() {
 }
 ```
 
-The library provides scalar numerical routines (Rust 1.81 or later). The R adapter `crates/soilmotif-r` (savvy) backs the {soilmotif} package. The Arrow, Zarr, and DuckDB integrations described in the [technical specification](planning/SPEC.md) are planned.
+The library provides scalar numerical routines (Rust 1.81 or later). The R adapter `crates/soilmotif-r` (savvy) backs the {soilmotif} package. The Arrow adapter `crates/soilmotif-arrow` (Rust 1.88 or later) adapts flat sorted Arrow horizon tables to core CSR spline and stock kernels and returns `RecordBatch` results with Arrow C Data Interface import and export. The Zarr and DuckDB integrations described in the [technical specification](planning/SPEC.md) are planned.
 
 For build, test, and repository navigation instructions, see [AGENTS.md](AGENTS.md).
