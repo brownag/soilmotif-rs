@@ -1,0 +1,17 @@
+[package]
+name = "soilmotif-py"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.88"
+
+[lib]
+name = "soilmotif_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+soilmotif-arrow = { path = "../soilmotif-arrow" }
+soilmotif-core = { path = "../soilmotif-core" }
+pyo3 = { version = "0.28", features = ["extension-module"] }
+arrow-array = { version = "60", default-features = false, features = ["ffi"] }
+arrow-data = { version = "60", default-features = false, features = ["ffi"] }
+arrow-schema = { version = "60", default-features = false, features = ["ffi"] }
