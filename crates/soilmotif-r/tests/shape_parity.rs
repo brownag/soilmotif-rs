@@ -1344,54 +1344,11 @@ fn error_strings_match_legacy() {
 }
 
 #[test]
-fn per_family_fns_match_dispatch() {
-    let (x, asc) = (D1, true);
-    assert_eq!(
-        uniform(x, &[0.3]),
-        eval_shape("uniform", x, &[0.3], asc).unwrap()
-    );
-    assert_eq!(
-        gradational(x, &[20.0, 120.0], asc),
-        eval_shape("gradational", x, &[20.0, 120.0], asc).unwrap()
-    );
-    assert_eq!(
-        exponential(x, &[1.0, 0.05], asc),
-        eval_shape("exponential", x, &[1.0, 0.05], asc).unwrap()
-    );
-    assert_eq!(
-        wetting_front(x, &[30.0, 130.0], asc),
-        eval_shape("wetting_front", x, &[30.0, 130.0], asc).unwrap()
-    );
-    assert_eq!(
-        abrupt(x, &[60.0, 15.0], asc),
-        eval_shape("abrupt", x, &[60.0, 15.0], asc).unwrap()
-    );
-    assert_eq!(
-        peak(x, &[80.0, 25.0], asc),
-        eval_shape("peak", x, &[80.0, 25.0], asc).unwrap()
-    );
-    let m = [30.0, 12.0, 120.0, 20.0];
-    assert_eq!(
-        minimax(x, &m, asc),
-        eval_shape("minimax", x, &m, asc).unwrap()
-    );
-    let s = [0.0, 0.1, 30.0, 0.4, 100.0, 0.8, 200.0, 0.95];
-    assert_eq!(
-        monotone_cubic_spline(x, &s).unwrap(),
-        eval_shape("monotone_cubic_spline", x, &s, asc).unwrap()
-    );
-    assert_eq!(
-        restricted_cubic_spline(x, &s).unwrap(),
-        eval_shape("restricted_cubic_spline", x, &s, asc).unwrap()
-    );
-}
-
-#[test]
 fn core_conventions_documented_deviations() {
     // Out-of-range centers are clamped to the depth range (R / core), not legacy.
     let x = [10.0, 20.0, 30.0];
-    let a = peak(&x, &[500.0, 10.0], true);
-    let b = peak(&x, &[30.0, 10.0], true);
+    let a = eval_shape("peak", &x, &[500.0, 10.0], true).unwrap();
+    let b = eval_shape("peak", &x, &[30.0, 10.0], true).unwrap();
     assert_eq!(a, b);
     // k == 2 RCS depth derivative is 0 outside (d0, d1) (legacy: slope everywhere).
     let g = eval_shape_gradient(
@@ -1405,7 +1362,10 @@ fn core_conventions_documented_deviations() {
     assert!((g[1][0] - 0.002).abs() < 1e-12);
     assert_eq!(g[2][0], 0.0);
     // Uniform level is not clamped (legacy), extra params are ignored.
-    assert_eq!(uniform(&x, &[0.5, 9.0]), vec![0.5; 3]);
+    assert_eq!(
+        eval_shape("uniform", &x, &[0.5, 9.0], true).unwrap(),
+        vec![0.5; 3]
+    );
     // Non-finite input is now an error.
     assert!(eval_shape("gradational", &x, &[f64::NAN, 1.0], true).is_err());
 }
@@ -1440,63 +1400,14 @@ fn wetting_front_reversed_params_match_legacy() {
         ),
     ];
     for (params, asc, want) in cases {
-        for got in [
-            eval_shape("wetting_front", D1, params, asc).unwrap(),
-            wetting_front(D1, params, asc),
-        ] {
-            for (g, w) in got.iter().zip(want) {
-                assert!((g - w).abs() <= VAL_TOL, "{params:?} asc={asc}: {g} vs {w}");
-            }
+        let got = eval_shape("wetting_front", D1, params, asc).unwrap();
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() <= VAL_TOL, "{params:?} asc={asc}: {g} vs {w}");
         }
         // Gradients are defined (forward FD over the legacy formula).
         let g = eval_shape_gradient("wetting_front", D1, params, asc).unwrap();
         assert_eq!(g.len(), D1.len());
     }
-}
-
-#[test]
-fn per_family_gradient_fns_match_dispatch() {
-    let assert_grad_eq = |got: &[Vec<f64>], want: &[Vec<f64>], label: &str| {
-        assert_eq!(got.len(), want.len(), "{label} row count");
-        for (i, (g, w)) in got.iter().zip(want).enumerate() {
-            assert_eq!(g.len(), w.len(), "{label} row {i} col count");
-            for (j, (a, b)) in g.iter().zip(w).enumerate() {
-                assert!((a - b).abs() <= 1e-12, "{label} [{i}][{j}]: {a} vs {b}");
-            }
-        }
-    };
-
-    assert_grad_eq(
-        &uniform_gradient(D1, &[0.3]),
-        &eval_shape_gradient("uniform", D1, &[0.3], true).unwrap(),
-        "uniform_gradient",
-    );
-    for asc in [true, false] {
-        assert_grad_eq(
-            &gradational_gradient(D1, &[20.0, 120.0], asc),
-            &eval_shape_gradient("gradational", D1, &[20.0, 120.0], asc).unwrap(),
-            "gradational_gradient",
-        );
-        for params in [&[30.0, 130.0][..], &[100.0, 20.0][..], &[50.0, 50.0][..]] {
-            assert_grad_eq(
-                &wetting_front_gradient(D1, params, asc),
-                &eval_shape_gradient("wetting_front", D1, params, asc).unwrap(),
-                "wetting_front_gradient",
-            );
-        }
-    }
-    let mcs = [0.0, 0.1, 30.0, 0.4, 100.0, 0.8, 200.0, 0.95];
-    assert_grad_eq(
-        &monotone_cubic_spline_gradient(D1, &mcs).unwrap(),
-        &eval_shape_gradient("monotone_cubic_spline", D1, &mcs, true).unwrap(),
-        "monotone_cubic_spline_gradient",
-    );
-    let rcs = [0.0, 0.1, 30.0, 0.5, 100.0, 0.4, 200.0, 0.9];
-    assert_grad_eq(
-        &restricted_cubic_spline_gradient(D1, &rcs).unwrap(),
-        &eval_shape_gradient("restricted_cubic_spline", D1, &rcs, true).unwrap(),
-        "restricted_cubic_spline_gradient",
-    );
 }
 
 #[test]
@@ -1553,56 +1464,12 @@ fn objectives_and_fisher_match_prechange_baselines() {
         want_w,
         "objective::weighted_rmse",
     );
-    check(
-        WeightedRMSE {
-            target_depth: 60.0,
-            weight_factor: 0.001,
-        }
-        .cost(&obs, &pred, D1),
-        want_w,
-        "WeightedRMSE",
-    );
-    check(
-        create_objective_with_params(
-            "weighted_rmse",
-            &ObjectiveParams::Weighted {
-                target_depth: 60.0,
-                weight_factor: 0.001,
-            },
-        )
-        .unwrap()
-        .cost(&obs, &pred, D1),
-        want_w,
-        "create_objective_with_params(weighted_rmse)",
-    );
 
     let want_o = 1.05000000000000024e-1;
     check(
         ordinal_error(&obs, &pred, D1, 2.0, 0.5),
         want_o,
         "objective::ordinal_error",
-    );
-    check(
-        OrdinalError {
-            underpredict_penalty: 2.0,
-            overpredict_penalty: 0.5,
-        }
-        .cost(&obs, &pred, D1),
-        want_o,
-        "OrdinalError",
-    );
-    check(
-        create_objective_with_params(
-            "ordinal",
-            &ObjectiveParams::Ordinal {
-                underpredict_penalty: 2.0,
-                overpredict_penalty: 0.5,
-            },
-        )
-        .unwrap()
-        .cost(&obs, &pred, D1),
-        want_o,
-        "create_objective_with_params(ordinal)",
     );
 
     let want_b = 2.93800527569301750e-1;
@@ -1611,30 +1478,6 @@ fn objectives_and_fisher_match_prechange_baselines() {
         want_b,
         "objective::bounded_error",
     );
-    check(
-        BoundedError {
-            obs_min: 0.0,
-            obs_max: 1.0,
-            penalty_factor: 5.0,
-        }
-        .cost(&obs, &pred_oob, D1),
-        want_b,
-        "BoundedError",
-    );
-    check(
-        create_objective_with_params(
-            "bounded",
-            &ObjectiveParams::Bounded {
-                obs_min: 0.0,
-                obs_max: 1.0,
-                penalty_factor: 5.0,
-            },
-        )
-        .unwrap()
-        .cost(&obs, &pred_oob, D1),
-        want_b,
-        "create_objective_with_params(bounded)",
-    );
 
     let want_h = 9.91250000000000291e-3;
     check(
@@ -1642,36 +1485,12 @@ fn objectives_and_fisher_match_prechange_baselines() {
         want_h,
         "objective::huber_loss",
     );
-    check(
-        HuberLoss { delta: 0.15 }.cost(&obs, &pred_oob, D1),
-        want_h,
-        "HuberLoss",
-    );
-    check(
-        create_objective_with_params("huber", &ObjectiveParams::Huber { delta: 0.15 })
-            .unwrap()
-            .cost(&obs, &pred_oob, D1),
-        want_h,
-        "create_objective_with_params(huber)",
-    );
 
     let want_q = 4.20000000000000095e-2;
     check(
         quantile_loss(&obs, &pred, D1, 0.8),
         want_q,
         "objective::quantile_loss",
-    );
-    check(
-        QuantileLoss { quantile: 0.8 }.cost(&obs, &pred, D1),
-        want_q,
-        "QuantileLoss",
-    );
-    check(
-        create_objective_with_params("quantile", &ObjectiveParams::Quantile { quantile: 0.8 })
-            .unwrap()
-            .cost(&obs, &pred, D1),
-        want_q,
-        "create_objective_with_params(quantile)",
     );
 
     let fit = optimize_with_uncertainty(
