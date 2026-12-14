@@ -1,6 +1,7 @@
 //! Zero-copy Arrow adapters for `soilmotif-core` CSR spline fitting,
 //! evaluation, and carbon stock integration.
 
+pub mod ffi;
 pub mod input;
 pub mod output;
 
@@ -9,6 +10,10 @@ use std::fmt;
 use arrow_schema::{ArrowError, DataType};
 use soilmotif_core::csr::{CsrError, CsrErrorKind, CsrRef, MAX_H};
 
+pub use ffi::{
+    export_record_batch, export_stream, import_horizon_batch, import_horizon_stream,
+    import_record_batch, import_stream, import_stream_from_raw,
+};
 pub use input::{horizons_to_csr, CsrBatch, IdColumn};
 pub use output::{
     eval_to_record_batch, fit_batch, fit_to_record_batch, stock_to_record_batch, FitBatch,

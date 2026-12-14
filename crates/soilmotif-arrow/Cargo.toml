@@ -13,3 +13,7 @@ arrow-array = { version = "60", default-features = false, features = ["ffi"] }
 arrow-buffer = { version = "60", default-features = false }
 arrow-data = { version = "60", default-features = false, features = ["ffi"] }
 arrow-schema = { version = "60", default-features = false, features = ["ffi"] }
+
+[dev-dependencies]
+soilmotif-r = { path = "../soilmotif-r" }
+serde_json = "=1.0.140"
