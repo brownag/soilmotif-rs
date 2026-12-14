@@ -779,7 +779,9 @@ dependencies = [
  "arrow-buffer",
  "arrow-data",
  "arrow-schema",
+ "serde_json",
  "soilmotif-core",
+ "soilmotif-r",
 ]
 
 [[package]]
