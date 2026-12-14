@@ -19,6 +19,8 @@ For a focused Rust check, run `cargo test -p soilmotif-core --test <test-target>
 | --- | --- |
 | `Cargo.toml` | Workspace members and Rust toolchain requirements |
 | `crates/soilmotif-core/src/lib.rs` | Public Rust modules and shared types |
+| `crates/soilmotif-r/` | R adapter (savvy); wrappers sit behind the `ffi` feature, so `cargo test` runs without it |
+| `scripts/sync-r-package.sh` | Copies core and `soilmotif-r` into a host package's `src/rust/` |
 | `crates/soilmotif-core/tests/` | Rust integration tests and fixture readers |
 | `reference/soilmotif_ref/` | Python numerical reference and fixture generators |
 | `reference/tests/` | Python reference tests |
@@ -31,6 +33,8 @@ For numerical changes, check the corresponding reference implementation and fixt
 
 For work organized into planning waves, use the execution plan for scope and acceptance checks, `planning/tasks/` for task records, and the matching state file for verification results.
 
+For R changes, edit only here, then in {soilmotif} run `make sync` (sync script, then `savvy-cli update . src/rust/soilmotif-r`) and `tools/vendor-rust.sh` after the last sync. Never hand-edit the copied `src/rust/`.
+
 ## Infrastructure
 
 - The workspace minimum is Rust 1.81. Gates: `cargo +1.81.0 test --workspace --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
@@ -39,4 +43,4 @@ For work organized into planning waves, use the execution plan for scope and acc
 
 ## References
 
-- [Architecture decision records](docs/decisions/README.md)
+- [Architecture decision records](docs/decisions/README.md), notably 0007 (FFI behind a feature) and 0008 (generated host copies)
