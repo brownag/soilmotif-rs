@@ -1453,3 +1453,254 @@ fn wetting_front_reversed_params_match_legacy() {
         assert_eq!(g.len(), D1.len());
     }
 }
+
+#[test]
+fn per_family_gradient_fns_match_dispatch() {
+    let assert_grad_eq = |got: &[Vec<f64>], want: &[Vec<f64>], label: &str| {
+        assert_eq!(got.len(), want.len(), "{label} row count");
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            assert_eq!(g.len(), w.len(), "{label} row {i} col count");
+            for (j, (a, b)) in g.iter().zip(w).enumerate() {
+                assert!((a - b).abs() <= 1e-12, "{label} [{i}][{j}]: {a} vs {b}");
+            }
+        }
+    };
+
+    assert_grad_eq(
+        &uniform_gradient(D1, &[0.3]),
+        &eval_shape_gradient("uniform", D1, &[0.3], true).unwrap(),
+        "uniform_gradient",
+    );
+    for asc in [true, false] {
+        assert_grad_eq(
+            &gradational_gradient(D1, &[20.0, 120.0], asc),
+            &eval_shape_gradient("gradational", D1, &[20.0, 120.0], asc).unwrap(),
+            "gradational_gradient",
+        );
+        for params in [&[30.0, 130.0][..], &[100.0, 20.0][..], &[50.0, 50.0][..]] {
+            assert_grad_eq(
+                &wetting_front_gradient(D1, params, asc),
+                &eval_shape_gradient("wetting_front", D1, params, asc).unwrap(),
+                "wetting_front_gradient",
+            );
+        }
+    }
+    let mcs = [0.0, 0.1, 30.0, 0.4, 100.0, 0.8, 200.0, 0.95];
+    assert_grad_eq(
+        &monotone_cubic_spline_gradient(D1, &mcs).unwrap(),
+        &eval_shape_gradient("monotone_cubic_spline", D1, &mcs, true).unwrap(),
+        "monotone_cubic_spline_gradient",
+    );
+    let rcs = [0.0, 0.1, 30.0, 0.5, 100.0, 0.4, 200.0, 0.9];
+    assert_grad_eq(
+        &restricted_cubic_spline_gradient(D1, &rcs).unwrap(),
+        &eval_shape_gradient("restricted_cubic_spline", D1, &rcs, true).unwrap(),
+        "restricted_cubic_spline_gradient",
+    );
+}
+
+#[test]
+fn objectives_and_fisher_match_prechange_baselines() {
+    use soilmotif_r::objective::*;
+    use soilmotif_r::optimizer::*;
+
+    const TOL: f64 = 1e-12;
+    let obs = eval_shape("gradational", D1, &[20.0, 120.0], true).unwrap();
+    let pred = eval_shape("wetting_front", D1, &[30.0, 130.0], true).unwrap();
+    let mut pred_oob = pred.clone();
+    pred_oob[0] = -0.25;
+    pred_oob[11] = 1.35;
+
+    let check = |got: f64, want: f64, label: &str| {
+        assert!((got - want).abs() <= TOL, "{label}: {got} vs {want}");
+    };
+
+    check(rmse(&obs, &pred), 9.61010752628016496e-2, "objective::rmse");
+    check(
+        RmseObjective.cost(&obs, &pred, D1),
+        9.61010752628016496e-2,
+        "RmseObjective",
+    );
+
+    check(sse(&obs, &pred), 1.10825000000000007e-1, "objective::sse");
+    check(
+        SseObjective.cost(&obs, &pred, D1),
+        1.10825000000000007e-1,
+        "SseObjective",
+    );
+
+    check(
+        r_squared(&obs, &pred),
+        9.38337776747420915e-1,
+        "objective::r_squared",
+    );
+    check(
+        R2Objective.cost(&obs, &pred, D1),
+        6.16622232525790848e-2,
+        "R2Objective",
+    );
+
+    check(mae(&obs, &pred), 5.37500000000000130e-2, "objective::mae");
+    check(
+        MaeObjective.cost(&obs, &pred, D1),
+        5.37500000000000130e-2,
+        "MaeObjective",
+    );
+
+    let want_w = 1.65256086490259829e-1;
+    check(
+        weighted_rmse(&obs, &pred, D1, 60.0, 0.001),
+        want_w,
+        "objective::weighted_rmse",
+    );
+    check(
+        WeightedRMSE {
+            target_depth: 60.0,
+            weight_factor: 0.001,
+        }
+        .cost(&obs, &pred, D1),
+        want_w,
+        "WeightedRMSE",
+    );
+    check(
+        create_objective_with_params(
+            "weighted_rmse",
+            &ObjectiveParams::Weighted {
+                target_depth: 60.0,
+                weight_factor: 0.001,
+            },
+        )
+        .unwrap()
+        .cost(&obs, &pred, D1),
+        want_w,
+        "create_objective_with_params(weighted_rmse)",
+    );
+
+    let want_o = 1.05000000000000024e-1;
+    check(
+        ordinal_error(&obs, &pred, D1, 2.0, 0.5),
+        want_o,
+        "objective::ordinal_error",
+    );
+    check(
+        OrdinalError {
+            underpredict_penalty: 2.0,
+            overpredict_penalty: 0.5,
+        }
+        .cost(&obs, &pred, D1),
+        want_o,
+        "OrdinalError",
+    );
+    check(
+        create_objective_with_params(
+            "ordinal",
+            &ObjectiveParams::Ordinal {
+                underpredict_penalty: 2.0,
+                overpredict_penalty: 0.5,
+            },
+        )
+        .unwrap()
+        .cost(&obs, &pred, D1),
+        want_o,
+        "create_objective_with_params(ordinal)",
+    );
+
+    let want_b = 2.93800527569301750e-1;
+    check(
+        bounded_error(&obs, &pred_oob, D1, 0.0, 1.0, 5.0),
+        want_b,
+        "objective::bounded_error",
+    );
+    check(
+        BoundedError {
+            obs_min: 0.0,
+            obs_max: 1.0,
+            penalty_factor: 5.0,
+        }
+        .cost(&obs, &pred_oob, D1),
+        want_b,
+        "BoundedError",
+    );
+    check(
+        create_objective_with_params(
+            "bounded",
+            &ObjectiveParams::Bounded {
+                obs_min: 0.0,
+                obs_max: 1.0,
+                penalty_factor: 5.0,
+            },
+        )
+        .unwrap()
+        .cost(&obs, &pred_oob, D1),
+        want_b,
+        "create_objective_with_params(bounded)",
+    );
+
+    let want_h = 9.91250000000000291e-3;
+    check(
+        huber_loss(&obs, &pred_oob, D1, 0.15),
+        want_h,
+        "objective::huber_loss",
+    );
+    check(
+        HuberLoss { delta: 0.15 }.cost(&obs, &pred_oob, D1),
+        want_h,
+        "HuberLoss",
+    );
+    check(
+        create_objective_with_params("huber", &ObjectiveParams::Huber { delta: 0.15 })
+            .unwrap()
+            .cost(&obs, &pred_oob, D1),
+        want_h,
+        "create_objective_with_params(huber)",
+    );
+
+    let want_q = 4.20000000000000095e-2;
+    check(
+        quantile_loss(&obs, &pred, D1, 0.8),
+        want_q,
+        "objective::quantile_loss",
+    );
+    check(
+        QuantileLoss { quantile: 0.8 }.cost(&obs, &pred, D1),
+        want_q,
+        "QuantileLoss",
+    );
+    check(
+        create_objective_with_params("quantile", &ObjectiveParams::Quantile { quantile: 0.8 })
+            .unwrap()
+            .cost(&obs, &pred, D1),
+        want_q,
+        "create_objective_with_params(quantile)",
+    );
+
+    let fit = optimize_with_uncertainty(
+        &pred,
+        D1,
+        &[25.0, 110.0],
+        "gradational",
+        true,
+        create_objective("rmse").unwrap(),
+        "fisher",
+    )
+    .unwrap();
+    let want_params = [48.74999972951164, 111.25000033630218];
+    let want_se = [0.3390767754780627, 0.3390899704631947];
+    let want_cov = [
+        [0.11497305966860054, -0.0656541842760435],
+        [-0.0656541842760435, 0.11498200806873027],
+    ];
+    let want_corr = [[1.0, -0.571017503304142], [-0.571017503304142, 1.0]];
+    check(fit.final_cost, 1.29903810567666440e-2, "fisher final_cost");
+    let se = fit.std_errors.as_ref().unwrap();
+    let cov = fit.cov_matrix.as_ref().unwrap();
+    let corr = fit.correlations.as_ref().unwrap();
+    for i in 0..2 {
+        check(fit.params[i], want_params[i], "fisher params");
+        check(se[i], want_se[i], "fisher std_errors");
+        for j in 0..2 {
+            check(cov[i][j], want_cov[i][j], "fisher cov_matrix");
+            check(corr[i][j], want_corr[i][j], "fisher correlations");
+        }
+    }
+}
