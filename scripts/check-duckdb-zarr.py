@@ -128,6 +128,7 @@ def build_minimal_soilmotif_v1_store(root: Path) -> None:
         },
         "consolidated_metadata": {
             "kind": "inline",
+            "must_understand": False,
             "metadata": consolidated,
         },
     }
@@ -268,10 +269,10 @@ def _verify_via_python_duckdb(
         )
 
         local_rows = con.execute(
-            f"SELECT COUNT(*) FROM read_zarr({_sql_quote(local_path + '/soc_c0')})"
+            f"SELECT COUNT(*) FROM read_zarr({_sql_quote(local_path)}, array_path='soc_c0')"
         ).fetchone()[0]
         http_rows = con.execute(
-            f"SELECT COUNT(*) FROM read_zarr({_sql_quote(http_url + '/soc_c0')})"
+            f"SELECT COUNT(*) FROM read_zarr({_sql_quote(http_url)}, array_path='soc_c0')"
         ).fetchone()[0]
         assert local_rows > 0, f"expected soc_c0 rows from local store, got {local_rows}"
         assert http_rows == local_rows, (
@@ -315,8 +316,10 @@ def _verify_via_cli_duckdb(
         f"SELECT "
         f"(SELECT COUNT(*) FROM read_zarr_metadata({_sql_quote(local_path)})) AS local_meta, "
         f"(SELECT COUNT(*) FROM read_zarr_metadata({_sql_quote(http_url)})) AS http_meta, "
-        f"(SELECT COUNT(*) FROM read_zarr({_sql_quote(local_path + '/soc_c0')})) AS local_rows, "
-        f"(SELECT COUNT(*) FROM read_zarr({_sql_quote(http_url + '/soc_c0')})) AS http_rows;"
+        f"(SELECT COUNT(*) FROM read_zarr({_sql_quote(local_path)}, array_path='soc_c0')) "
+        "AS local_rows, "
+        f"(SELECT COUNT(*) FROM read_zarr({_sql_quote(http_url)}, array_path='soc_c0')) "
+        "AS http_rows;"
     )
     res = _run_cli_sql(cli_path, query)
     if res.returncode != 0:
