@@ -14,8 +14,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyCapsule;
 use soilmotif_arrow::{
     eval_to_record_batch, export_record_batch, fit_batch as arrow_fit_batch, fit_to_record_batch,
-    horizons_to_csr, import_record_batch, import_stream_from_raw, stock_to_record_batch,
-    ArrowAdapterError,
+    horizons_to_csr, import_record_batch, import_stream_from_raw, interval_mean_to_record_batch,
+    stock_to_record_batch, ArrowAdapterError,
 };
 use soilmotif_core::SplineFidelity;
 
@@ -281,6 +281,36 @@ fn eval_batch<'py>(
     export_to_pyarrow(py, out)
 }
 
+/// Analytical spline mean over `intervals` of `(z_top, z_bottom)` cm per profile.
+#[pyfunction]
+#[pyo3(signature = (batch, intervals, *, lambda_val=None, mass_weighted=false))]
+fn interval_mean_batch<'py>(
+    py: Python<'py>,
+    batch: &Bound<'py, PyAny>,
+    intervals: Vec<(f64, f64)>,
+    lambda_val: Option<LambdaArg>,
+    mass_weighted: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rb = import_from_py(py, batch)?;
+    let fidelity = fidelity_from_flag(mass_weighted);
+    let lambda = lambda_val.unwrap_or(LambdaArg::Scalar(0.1));
+    let csr = horizons_to_csr(&rb, fidelity).map_err(adapter_err_to_py)?;
+
+    let out = if intervals.is_empty() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", csr.ids.data_type(), false),
+            Field::new("z_top", DataType::Float64, false),
+            Field::new("z_bottom", DataType::Float64, false),
+            Field::new("value", DataType::Float64, false),
+        ]));
+        RecordBatch::new_empty(schema)
+    } else {
+        let fit = arrow_fit_batch(&csr, lambda.as_slice(), fidelity).map_err(adapter_err_to_py)?;
+        interval_mean_to_record_batch(&fit, &intervals).map_err(adapter_err_to_py)?
+    };
+    export_to_pyarrow(py, out)
+}
+
 /// Integrate mass-space carbon stock (Mg C/ha) over `intervals` of `(z_top, z_bottom)` cm.
 #[pyfunction]
 #[pyo3(signature = (batch, intervals, *, lambda_val=None))]
@@ -325,6 +355,7 @@ fn soilmotif_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ArrowBatchCapsule>()?;
     m.add_function(wrap_pyfunction!(fit_batch, m)?)?;
     m.add_function(wrap_pyfunction!(eval_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(interval_mean_batch, m)?)?;
     m.add_function(wrap_pyfunction!(stock_batch, m)?)?;
     Ok(())
 }
