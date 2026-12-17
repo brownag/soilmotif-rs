@@ -495,6 +495,75 @@ impl Source {
 #[cfg(feature = "extension")]
 mod decode_pool;
 
+#[cfg(feature = "decode-test-hooks")]
+mod decode_test_hooks {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::{err, BoxErr};
+
+    #[derive(Clone)]
+    pub(super) struct Trace {
+        control: PathBuf,
+        events: PathBuf,
+    }
+
+    impl Trace {
+        pub(super) fn start(label: &str, policy: &str) -> Result<Option<Self>, BoxErr> {
+            if label.is_empty() {
+                return Ok(None);
+            }
+            if !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Err(err("invalid decode test label"));
+            }
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let control = PathBuf::from(std::env::var("SOILMOTIF_DECODE_TEST_DIR")?).join(label);
+            let events = control.join(id.to_string());
+            fs::create_dir_all(&events)?;
+            let trace = Self { control, events };
+            trace.event(policy);
+            Ok(Some(trace))
+        }
+
+        pub(super) fn event(&self, event: &str) {
+            static NEXT_EVENT: AtomicUsize = AtomicUsize::new(0);
+            let order = NEXT_EVENT.fetch_add(1, Ordering::Relaxed);
+            fs::File::create(self.events.join(format!("{order:08}-{event}")))
+                .expect("write decode test event");
+        }
+
+        pub(super) fn barrier(&self) -> Result<(), BoxErr> {
+            if !self.control.join("hold").exists() {
+                return Ok(());
+            }
+            self.event("arrived");
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !self.control.join("resume").exists() {
+                if Instant::now() >= deadline {
+                    return Err(err("decode test barrier timed out"));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        }
+
+        pub(super) fn inject(&self, stage: &str, index: usize) -> Result<(), String> {
+            let point = format!("{stage}-{index}");
+            if self.control.join(&point).exists() {
+                self.event(&point);
+                return Err(format!("injected decode test fault: {point}"));
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(feature = "extension")]
 mod vtab {
     use std::collections::VecDeque;
@@ -511,6 +580,8 @@ mod vtab {
         source: Source,
         tiles: Vec<Tile>,
         policy: Policy,
+        #[cfg(feature = "decode-test-hooks")]
+        test_label: String,
     }
 
     pub struct Init {
@@ -524,21 +595,39 @@ mod vtab {
         next_row: usize,
         decoded: VecDeque<Result<DecodedTile, String>>,
         admission: Option<Admission<'static>>,
+        #[cfg(feature = "decode-test-hooks")]
+        trace: Option<decode_test_hooks::Trace>,
     }
 
     impl Cursor {
         fn read_next_tile(&mut self, bind: &Bind) -> Result<(), BoxErr> {
             let tile = &bind.tiles[self.next_tile];
             if let Some(admission) = &self.admission {
+                #[cfg(feature = "decode-test-hooks")]
+                if self.next_tile == 0 {
+                    if let Some(trace) = &self.trace {
+                        trace.barrier()?;
+                    }
+                }
                 if self.decoded.is_empty() {
+                    #[cfg(feature = "decode-test-hooks")]
+                    let trace = self.trace.as_ref();
                     self.decoded =
                         admission.decode_window(self.next_tile, bind.tiles.len(), |index| {
+                            #[cfg(feature = "decode-test-hooks")]
+                            if let Some(trace) = trace {
+                                trace.inject("decode", index)?;
+                            }
                             bind.source
                                 .decode_tile(&bind.params, &bind.tiles[index])
                                 .map_err(|e| e.to_string())
                         });
                 }
                 let decoded = self.decoded.pop_front().expect("nonempty decode window")?;
+                #[cfg(feature = "decode-test-hooks")]
+                if let Some(trace) = &self.trace {
+                    trace.inject("compute", self.next_tile)?;
+                }
                 bind.source
                     .compute_tile(&bind.params, tile, &decoded, &mut self.rows)?;
             } else {
@@ -640,6 +729,8 @@ mod vtab {
                 source,
                 tiles,
                 policy,
+                #[cfg(feature = "decode-test-hooks")]
+                test_label: str_param(b, "decode_test_label", ""),
             })
         }
 
@@ -648,9 +739,30 @@ mod vtab {
             // SAFETY: DuckDB passes the Bind created by this table function
             // and keeps it alive for the init callback.
             let bind = unsafe { &*i.get_bind_data::<Bind>() };
+            #[cfg(feature = "decode-test-hooks")]
+            let trace = decode_test_hooks::Trace::start(
+                &bind.test_label,
+                match bind.policy {
+                    Policy::Serial => "serial",
+                    Policy::Shared => "shared",
+                    Policy::Borrow => "borrow",
+                },
+            )?;
+            let admission = decode_pool::admit(
+                bind.policy,
+                !bind.tiles.is_empty(),
+                #[cfg(feature = "decode-test-hooks")]
+                trace.as_ref(),
+            )?;
+            #[cfg(feature = "decode-test-hooks")]
+            if let Some(trace) = trace.as_ref().filter(|_| admission.is_none()) {
+                trace.event("fallback");
+            }
             Ok(Init {
                 state: Mutex::new(Cursor {
-                    admission: decode_pool::admit(bind.policy, !bind.tiles.is_empty())?,
+                    admission,
+                    #[cfg(feature = "decode-test-hooks")]
+                    trace,
                     ..Cursor::default()
                 }),
             })
@@ -695,6 +807,10 @@ mod vtab {
                 st.admission = None;
             }
             out.set_len(n);
+            #[cfg(feature = "decode-test-hooks")]
+            if let Some(trace) = st.trace.as_ref().filter(|_| n > 0) {
+                trace.event(&format!("chunk-{n}"));
+            }
             Ok(())
         }
 
@@ -708,6 +824,8 @@ mod vtab {
             Some(vec![
                 ("mode".into(), s()),
                 ("decode_policy".into(), s()),
+                #[cfg(feature = "decode-test-hooks")]
+                ("decode_test_label".into(), s()),
                 ("property".into(), s()),
                 ("m_a".into(), d()),
                 ("m_b".into(), d()),

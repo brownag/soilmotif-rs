@@ -32,6 +32,7 @@ fn budget(value: Option<&OsStr>) -> Result<Option<NonZeroUsize>, String> {
 pub(super) fn admit(
     policy: Policy,
     has_tiles: bool,
+    #[cfg(feature = "decode-test-hooks")] trace: Option<&super::decode_test_hooks::Trace>,
 ) -> Result<Option<Admission<'static>>, super::BoxErr> {
     if matches!(policy, Policy::Serial) {
         return Ok(None);
@@ -47,7 +48,11 @@ pub(super) fn admit(
         .get_or_init(|| DecodePool::new(count))
         .as_ref()
         .map_err(super::err)?;
-    Ok(pool.admit(policy))
+    Ok(pool.admit_with_trace(
+        policy,
+        #[cfg(feature = "decode-test-hooks")]
+        trace,
+    ))
 }
 
 #[derive(Default)]
@@ -75,7 +80,20 @@ impl DecodePool {
         })
     }
 
+    #[cfg(test)]
     fn admit(&self, policy: Policy) -> Option<Admission<'_>> {
+        self.admit_with_trace(
+            policy,
+            #[cfg(feature = "decode-test-hooks")]
+            None,
+        )
+    }
+
+    fn admit_with_trace(
+        &self,
+        policy: Policy,
+        #[cfg(feature = "decode-test-hooks")] trace: Option<&super::decode_test_hooks::Trace>,
+    ) -> Option<Admission<'_>> {
         let mut active = self.active.lock().unwrap();
         *active = match (policy, &*active) {
             (Policy::Shared, Active::Idle) => Active::Shared(NonZeroUsize::MIN),
@@ -85,12 +103,22 @@ impl DecodePool {
             (Policy::Borrow, Active::Idle) => Active::Borrowed,
             _ => return None,
         };
-        Some(Admission { pool: self })
+        #[cfg(feature = "decode-test-hooks")]
+        if let Some(trace) = trace {
+            trace.event("acquire");
+        }
+        Some(Admission {
+            pool: self,
+            #[cfg(feature = "decode-test-hooks")]
+            trace: trace.cloned(),
+        })
     }
 }
 
 pub(super) struct Admission<'a> {
     pool: &'a DecodePool,
+    #[cfg(feature = "decode-test-hooks")]
+    trace: Option<super::decode_test_hooks::Trace>,
 }
 
 impl Admission<'_> {
@@ -121,6 +149,10 @@ impl Drop for Admission<'_> {
             Active::Borrowed => Active::Idle,
             Active::Idle => unreachable!("decode admission released twice"),
         };
+        #[cfg(feature = "decode-test-hooks")]
+        if let Some(trace) = &self.trace {
+            trace.event("release");
+        }
     }
 }
 

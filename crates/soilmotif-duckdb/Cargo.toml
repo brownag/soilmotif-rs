@@ -12,6 +12,7 @@ default = ["simd"]
 simd = ["dep:soilmotif-simd"]
 # Loadable-extension stubs replace libduckdb; keep off for normal workspace builds/tests.
 extension = ["dep:duckdb", "dep:rayon", "duckdb/loadable-extension", "duckdb/vscalar"]
+decode-test-hooks = ["extension"]
 
 [dependencies]
 soilmotif-core = { path = "../soilmotif-core" }
