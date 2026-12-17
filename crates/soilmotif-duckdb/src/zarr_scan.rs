@@ -12,7 +12,7 @@ use std::sync::Arc;
 use soilmotif_core::integrate::{stock_mass_space, IntegrationError};
 use soilmotif_core::mapping::{depth_to_mass, mass_to_depth};
 use soilmotif_core::QuadCoeffs;
-use soilmotif_zarr::{EncodingKind, PropertyEntry, SoilmotifReader};
+use soilmotif_zarr::{EncodingKind, PropertyEntry, PropertyTile, SoilmotifReader, SupportTile};
 use zarrs::array::ArrayShardedExt;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
@@ -71,7 +71,8 @@ fn axis_range(
 }
 
 /// Validate the store against the contract and list the tiles that intersect the bbox.
-fn plan<S: ?Sized + ReadableStorageTraits + 'static>(
+#[doc(hidden)]
+pub fn plan<S: ?Sized + ReadableStorageTraits + 'static>(
     r: &SoilmotifReader<S>,
     p: &Params,
 ) -> Result<Vec<Tile>, BoxErr> {
@@ -122,19 +123,40 @@ fn plan<S: ?Sized + ReadableStorageTraits + 'static>(
     Ok(tiles)
 }
 
-/// Read one tile and compute its rows.
-fn read_tile<S: ?Sized + ReadableStorageTraits + 'static>(
+/// A tile after support and property arrays have been read from storage.
+#[doc(hidden)]
+pub struct DecodedTile {
+    support: SupportTile,
+    property: PropertyTile,
+}
+
+/// Read support and property arrays for one tile without doing per-pixel math.
+#[doc(hidden)]
+pub fn decode_tile<S: ?Sized + ReadableStorageTraits + 'static>(
     r: &SoilmotifReader<S>,
     p: &Params,
     t: &Tile,
-    out: &mut Vec<Row>,
-) -> Result<(), BoxErr> {
+) -> Result<DecodedTile, BoxErr> {
     let (yr, xr) = (
         t.y.start as u64..t.y.end as u64,
         t.x.start as u64..t.x.end as u64,
     );
-    let sup = r.read_support_tile(yr.clone(), xr.clone()).map_err(err)?;
-    let prop = r.read_property_tile(&p.property, yr, xr).map_err(err)?;
+    let support = r.read_support_tile(yr.clone(), xr.clone()).map_err(err)?;
+    let property = r.read_property_tile(&p.property, yr, xr).map_err(err)?;
+    Ok(DecodedTile { support, property })
+}
+
+/// Compute the rows for a tile whose arrays have already been decoded.
+#[doc(hidden)]
+pub fn compute_tile<S: ?Sized + ReadableStorageTraits + 'static>(
+    r: &SoilmotifReader<S>,
+    p: &Params,
+    t: &Tile,
+    decoded: &DecodedTile,
+    out: &mut Vec<Row>,
+) -> Result<(), BoxErr> {
+    let sup = &decoded.support;
+    let prop = &decoded.property;
     let Some(PropertyEntry::Scalar(spec)) = r.metadata().properties.get(&p.property) else {
         return Err(err("property is not scalar"));
     };
@@ -180,8 +202,20 @@ fn read_tile<S: ?Sized + ReadableStorageTraits + 'static>(
     Ok(())
 }
 
+/// Read one tile and compute its rows.
+fn read_tile<S: ?Sized + ReadableStorageTraits + 'static>(
+    r: &SoilmotifReader<S>,
+    p: &Params,
+    t: &Tile,
+    out: &mut Vec<Row>,
+) -> Result<(), BoxErr> {
+    let decoded = decode_tile(r, p, t)?;
+    compute_tile(r, p, t, &decoded, out)
+}
+
 /// Stock, integrated mass and equivalent depth of one pixel; `None` when non-finite (nodata).
-fn pixel(
+#[doc(hidden)]
+pub fn pixel(
     p: &Params,
     segs: &[QuadCoeffs],
     bm: &[f32],
@@ -249,6 +283,28 @@ impl Source {
         match self {
             Self::Fs(r) => read_tile(r, p, t, out),
             Self::Http(r) => read_tile(r, p, t, out),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn decode_tile(&self, p: &Params, t: &Tile) -> Result<DecodedTile, BoxErr> {
+        match self {
+            Self::Fs(r) => decode_tile(r, p, t),
+            Self::Http(r) => decode_tile(r, p, t),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn compute_tile(
+        &self,
+        p: &Params,
+        t: &Tile,
+        decoded: &DecodedTile,
+        out: &mut Vec<Row>,
+    ) -> Result<(), BoxErr> {
+        match self {
+            Self::Fs(r) => compute_tile(r, p, t, decoded, out),
+            Self::Http(r) => compute_tile(r, p, t, decoded, out),
         }
     }
 }

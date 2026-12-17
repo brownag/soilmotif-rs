@@ -1,8 +1,9 @@
 //! Multi-tile `soilmotif.v1` fixture for `read_soilmotif_zarr` tests.
 //!
-//! Usage: `zarr_fixture <out_dir>`. Writes `store/` (80x90 grid, H=4, one 32x32 tile per
-//! shard file, so a 3x3 tile grid), `store_noz/` (no `boundary_z`) and `expected.csv`
-//! computed with the core kernels from the values read back from `store/`.
+//! Usage: `zarr_fixture <out_dir> [ny nx]`. Writes `store/` (H=4, one 32x32 tile per
+//! shard file). Without dimensions, also writes `store_noz/` (no `boundary_z`) and
+//! `expected.csv` computed with the core kernels from the values read back from `store/`.
+//! Sized fixtures are intended for benchmarks and omit those additional outputs.
 //! Coordinates are k/100 so SQL decimal literals equal the stored f64 exactly.
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -24,24 +25,31 @@ const NX: usize = 90;
 const TILE: u64 = 32;
 
 fn main() {
-    let out = std::path::PathBuf::from(
-        std::env::args()
-            .nth(1)
-            .expect("usage: zarr_fixture <out_dir>"),
-    );
-    let n = NY * NX;
-    let y: Vec<f64> = (0..NY).map(|i| (4500 - i as i64) as f64 / 100.0).collect();
-    let x: Vec<f64> = (0..NX)
+    let mut args = std::env::args().skip(1);
+    let out = std::path::PathBuf::from(args.next().expect("usage: zarr_fixture <out_dir> [ny nx]"));
+    let (ny, nx, standard_fixture) = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => (NY, NX, true),
+        (Some(ny), Some(nx), None) => (
+            ny.parse().expect("ny must be a positive integer"),
+            nx.parse().expect("nx must be a positive integer"),
+            false,
+        ),
+        _ => panic!("usage: zarr_fixture <out_dir> [ny nx]"),
+    };
+    assert!(ny > 0 && nx > 0, "ny and nx must be positive");
+    let n = ny * nx;
+    let y: Vec<f64> = (0..ny).map(|i| (4500 - i as i64) as f64 / 100.0).collect();
+    let x: Vec<f64> = (0..nx)
         .map(|i| (-12000 + i as i64) as f64 / 100.0)
         .collect();
     let (mut z_max, mut m_max) = (vec![0f32; n], vec![0f32; n]);
     let (mut bnd_m, mut bnd_z) = (vec![0f32; (H - 1) * n], vec![0f32; (H - 1) * n]);
     let mut c = vec![vec![0f32; H * n]; 3];
     let (mut seg, mut edges) = ([QuadCoeffs::default(); 16], [0f32; 17]);
-    for iy in 0..NY {
-        for ix in 0..NX {
-            let p = iy * NX + ix;
-            let (fx, fy) = (ix as f64 / NX as f64, iy as f64 / NY as f64);
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let p = iy * nx + ix;
+            let (fx, fy) = (ix as f64 / nx as f64, iy as f64 / ny as f64);
             let dz = [
                 12.0 + 4.0 * fy,
                 18.0 + 6.0 * fx,
@@ -89,9 +97,13 @@ fn main() {
         }
     }
     // Nodata pixels: NaN column depth (iy=5, ix=5) and NaN coefficients (iy=40, ix=40).
-    m_max[5 * NX + 5] = f32::NAN;
-    for h in 0..H {
-        c[0][h * n + 40 * NX + 40] = f32::NAN;
+    if ny > 5 && nx > 5 {
+        m_max[5 * nx + 5] = f32::NAN;
+    }
+    if ny > 40 && nx > 40 {
+        for h in 0..H {
+            c[0][h * n + 40 * nx + 40] = f32::NAN;
+        }
     }
 
     let mut properties = BTreeMap::new();
@@ -118,7 +130,12 @@ fn main() {
     let config = WriterConfig::default()
         .with_subchunk_shape([H as u64, TILE, TILE])
         .with_outer_shard_shape([H as u64, TILE, TILE]);
-    for (name, with_z) in [("store", true), ("store_noz", false)] {
+    let stores = if standard_fixture {
+        vec![("store", true), ("store_noz", false)]
+    } else {
+        vec![("store", true)]
+    };
+    for (name, with_z) in stores {
         let dir = out.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(FilesystemStore::new(&dir).unwrap());
@@ -139,20 +156,24 @@ fn main() {
         write_soilmotif_store(store, &data, &config).expect("write store");
     }
 
+    if !standard_fixture {
+        return;
+    }
+
     // Expected values from the stored (quantized) data via the core kernels.
     let reader =
         SoilmotifReader::open(Arc::new(FilesystemStore::new(out.join("store")).unwrap())).unwrap();
     let sup = reader
-        .read_support_tile(0..NY as u64, 0..NX as u64)
+        .read_support_tile(0..ny as u64, 0..nx as u64)
         .unwrap();
     let prop = reader
-        .read_property_tile("soc", 0..NY as u64, 0..NX as u64)
+        .read_property_tile("soc", 0..ny as u64, 0..nx as u64)
         .unwrap();
     let (bm, bz) = (sup.boundary_m.unwrap(), sup.boundary_z.unwrap());
     let mut csv = String::from("y,x,stock_esm,mass_esm,depth_esm,stock_all,mass_all,stock_depth\n");
-    for iy in 0..NY {
-        for ix in 0..NX {
-            let p = iy * NX + ix;
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let p = iy * nx + ix;
             write!(csv, "{},{}", y[iy], x[ix]).unwrap();
             if !sup.m_max[p].is_finite() || prop.horizon_slice("soc_c0", 0).unwrap()[p].is_nan() {
                 csv.push_str(",,,,,,\n");

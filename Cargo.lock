@@ -2652,6 +2652,7 @@ dependencies = [
 name = "soilmotif-duckdb"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "duckdb",
  "soilmotif-core",
  "soilmotif-zarr",
