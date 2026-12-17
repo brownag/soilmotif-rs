@@ -22,6 +22,7 @@ For a focused Rust check, run `cargo test -p soilmotif-core --test <test-target>
 | `crates/soilmotif-r/` | R adapter (savvy); wrappers sit behind the `ffi` feature, so `cargo test` runs without it |
 | `crates/soilmotif-arrow/` | Arrow adapter (Rust >= 1.88); zero-copy flat sorted tables to core CSR and `RecordBatch` / C Data Interface |
 | `crates/soilmotif-zarr/` | Zarr v3 adapter (Rust >= 1.91); `soilmotif.v1` sharded storage, quantization budget, and consolidated metadata |
+| `crates/soilmotif-duckdb/` | Loadable DuckDB extension (Rust >= 1.91, `extension` feature; v1 C API); `make -C crates/soilmotif-duckdb debug` and `make -C crates/soilmotif-duckdb test TEST=tests/sql/load.test` |
 | `scripts/sync-r-package.sh` | Copies core and `soilmotif-r` into a host package's `src/rust/` |
 | `crates/soilmotif-core/tests/` | Rust integration tests and fixture readers |
 | `reference/soilmotif_ref/` | Python numerical reference and fixture generators |
@@ -39,7 +40,7 @@ For R changes, edit only here, then in {soilmotif} run `make sync` (sync script,
 
 ## Infrastructure
 
-- The workspace minimum is Rust 1.81 (`crates/soilmotif-arrow` requires Rust 1.88; `crates/soilmotif-zarr` requires Rust 1.91). Gates: `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo +1.81.0 test --workspace --exclude soilmotif-arrow --exclude soilmotif-zarr --locked && cargo +1.88.0 test -p soilmotif-arrow --locked && cargo +stable test -p soilmotif-zarr --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
+- The workspace minimum is Rust 1.81 (`crates/soilmotif-arrow` requires Rust 1.88; `crates/soilmotif-zarr` and `crates/soilmotif-duckdb` require Rust 1.91). Gates: `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo +1.81.0 test --workspace --exclude soilmotif-arrow --exclude soilmotif-zarr --exclude soilmotif-duckdb --locked && cargo +1.88.0 test -p soilmotif-arrow --locked && cargo +stable test -p soilmotif-zarr --locked && cargo +stable test -p soilmotif-duckdb --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
 - Verify the `no_std` build with `cargo +1.81.0 build -p soilmotif-core --target wasm32-unknown-unknown --locked` after installing that Rust target.
 - The Python reference requires Python 3.12 or later. Its dependencies and lockfile are under `reference/`.
 

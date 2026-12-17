@@ -1,0 +1,13 @@
+# name: tests/sql/load.test
+# group: [soilmotif]
+
+statement ok
+SELECT 1
+
+query I
+SELECT count(*) FROM duckdb_extensions() WHERE extension_name = 'soilmotif' AND loaded
+----
+1
+
+statement error
+SELECT sm_nonexistent()

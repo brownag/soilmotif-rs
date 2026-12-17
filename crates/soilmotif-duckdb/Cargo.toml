@@ -1,0 +1,17 @@
+[package]
+name = "soilmotif-duckdb"
+version = "0.1.0"
+edition.workspace = true
+rust-version = "1.91"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Loadable-extension stubs replace libduckdb; keep off for normal workspace builds/tests.
+extension = ["dep:duckdb", "duckdb/loadable-extension", "duckdb/vscalar"]
+
+[dependencies]
+soilmotif-core = { path = "../soilmotif-core" }
+soilmotif-zarr = { path = "../soilmotif-zarr" }
+duckdb = { version = "=1.20001.0", default-features = false, optional = true }
