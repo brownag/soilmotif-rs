@@ -1,0 +1,192 @@
+# name: tests/sql/scalar.test
+# group: [soilmotif]
+
+query I
+SELECT (abs(z.z1 - -0.28670712747781946) < 1e-12 AND abs(z.z2 - -0.582617812483108) < 1e-12)::INTEGER FROM (SELECT sm_ilr_forward(0.2, 0.3, 0.5) AS z)
+----
+1
+
+query I
+SELECT (abs(z.z1 - -18.89016701213516) < 1e-10 AND abs(z.z2 - -11.237303883947673) < 1e-10)::INTEGER FROM (SELECT sm_ilr_forward(1e-12, 0.4, 0.599999999999) AS z)
+----
+1
+
+query I
+SELECT (abs(x.x0 - 0.2) < 1e-12 AND abs(x.x1 - 0.3) < 1e-12 AND abs(x.x2 - 0.5) < 1e-12)::INTEGER FROM (SELECT sm_ilr_inverse(-0.28670712747781946, -0.582617812483108) AS x)
+----
+1
+
+query I
+SELECT (abs(x.x0 + x.x1 + x.x2 - 1) < 1e-14 AND abs(x.x0 - 1.0/3) < 1e-14)::INTEGER FROM (SELECT sm_ilr_inverse(0, 0) AS x)
+----
+1
+
+query I
+SELECT i, z IS NULL FROM (SELECT i, sm_ilr_forward(a, b, c) AS z FROM (VALUES (1, 0.2, 0.3, 0.5), (2, NULL, 0.3, 0.5), (3, 0.5, 0.3, 0.2)) t(i, a, b, c)) ORDER BY i
+----
+1	False
+2	True
+3	False
+
+query I
+SELECT sm_ilr_forward(0.2, NULL, 0.5) IS NULL, sm_ilr_inverse(NULL, 0.0) IS NULL
+----
+True	True
+
+query I
+SELECT (abs(sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 2, 10, 'mass_g_cm2') - 7.3983333333333325) < 1e-7)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 12, 20, 'mass_g_cm2') - 0.0) < 1e-9)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[0,5,8,14,14]::DOUBLE[],'dm':[4,0,8,0]::DOUBLE[]}, 2, 12, 'depth_cm') - 7.188630617283948) < 1e-7)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[0,5,8,14,14]::DOUBLE[],'dm':[4,0,8,0]::DOUBLE[]}, 5, 8, 'depth_cm') - 0.0) < 1e-9)::INTEGER
+----
+1
+
+query I
+SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 10, 2, 'mass_g_cm2') = 0
+----
+True
+
+query I
+SELECT (abs(sm_integrate_mass_stock(sm_fit_mass_spline([0,20,50]::FLOAT[],[20,50,100]::FLOAT[],[30,12.5,4]::FLOAT[],[1,1.25,1.5]::FLOAT[],[0,0.5,0.25]::FLOAT[], 0.1, 'mass_weighted'), 0, 100, 'depth_cm') - 105.9375) < 1e-4)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock(sm_fit_mass_spline([0,20,50]::FLOAT[],[20,50,100]::FLOAT[],[30,12.5,4]::FLOAT[],[1,1.25,1.5]::FLOAT[],[0,0.5,0.25]::FLOAT[], 0.1, 'mass_weighted'), 0, 100, 'depth_cm') - 105.9375) / 105.9375 < 1e-7)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock(sm_fit_mass_spline([0,50]::FLOAT[],[50,100]::FLOAT[],[10,10]::FLOAT[],[1,1]::FLOAT[],[0,0]::FLOAT[], 0.1, 'mass_weighted'), 0, 100, 'depth_cm') - 100.0) < 1e-5)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock(sm_fit_mass_spline([0,50]::FLOAT[],[50,100]::FLOAT[],[10,10]::FLOAT[],[1,1]::FLOAT[],[0,0]::FLOAT[], 0.1, 'unweighted'), 0, 100, 'depth_cm') - 100.0) < 1e-4)::INTEGER
+----
+1
+
+query I
+SELECT (abs(sm_integrate_mass_stock(sm_fit_mass_spline([0,50]::FLOAT[],[50,100]::FLOAT[],[10,10]::FLOAT[],[1,1]::FLOAT[],[0,0]::FLOAT[], 0.1, 'mass_weighted'), 0, 30, 'depth_cm') - 30.0) < 1e-5)::INTEGER
+----
+1
+
+query I
+SELECT len(s.bounds_z), len(s.dm), len(s.c0) = len(s.bounds_m) - 1 FROM (SELECT sm_fit_mass_spline([0,20,50]::FLOAT[],[20,50,100]::FLOAT[],[30,12.5,4]::FLOAT[],[1,1.25,1.5]::FLOAT[],[0,0.5,0.25]::FLOAT[], 0.1, 'mass_weighted') AS s)
+----
+4	3	True
+
+query I
+SELECT pedon, round(sm_integrate_mass_stock(sm_fit_mass_spline(list(top ORDER BY top), list(bot ORDER BY top), list(soc ORDER BY top), list(bd ORDER BY top), list(rf ORDER BY top), 0.1, 'mass_weighted'), 0.0, 100.0, 'depth_cm'), 3)
+FROM (VALUES
+  ('a', 0::FLOAT, 20::FLOAT, 30::FLOAT, 1::FLOAT, 0::FLOAT), ('a', 20, 50, 12.5, 1.25, 0.5), ('a', 50, 100, 4, 1.5, 0.25),
+  ('b', 0, 50, 10, 1, 0), ('b', 50, 100, 10, 1, 0)
+) t(pedon, top, bot, soc, bd, rf) GROUP BY pedon ORDER BY pedon
+----
+a	105.937
+b	100.0
+
+query I
+SELECT sm_fit_mass_spline(NULL, [20]::FLOAT[], [3]::FLOAT[], [1]::FLOAT[], [0]::FLOAT[], 0.1, 'mass_weighted') IS NULL
+----
+True
+
+query I
+SELECT sm_fit_mass_spline([0]::FLOAT[], [20]::FLOAT[], [3]::FLOAT[], [1]::FLOAT[], [0]::FLOAT[], NULL, 'mass_weighted') IS NULL
+----
+True
+
+query I
+SELECT sm_fit_mass_spline([0]::FLOAT[], [20]::FLOAT[], [3]::FLOAT[], [1]::FLOAT[], [0]::FLOAT[], 0.1, NULL) IS NULL
+----
+True
+
+query I
+SELECT sm_integrate_mass_stock(NULL, 0, 1, 'depth_cm') IS NULL, sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, NULL, 1, 'mass_g_cm2') IS NULL, sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 0, 1, NULL) IS NULL
+----
+True	True	True
+
+query I
+SELECT i, v IS NULL, v > 0 FROM (SELECT i, sm_integrate_mass_stock(CASE WHEN i = 2 THEN NULL ELSE sm_fit_mass_spline([0]::FLOAT[], [50]::FLOAT[], [10]::FLOAT[], [1]::FLOAT[], [0]::FLOAT[], 0.0, 'mass_weighted') END, 0, 50, 'depth_cm') AS v FROM range(1, 4) t(i)) ORDER BY i
+----
+1	False	True
+2	True	NULL
+3	False	True
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([]::FLOAT[], []::FLOAT[], []::FLOAT[], []::FLOAT[], []::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3, NULL]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], -1.0, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 'NaN'::DOUBLE, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'bogus')
+
+statement error
+SELECT sm_fit_mass_spline([0,25]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([5,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [0,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,50]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,1.5]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,20]::FLOAT[], [3,4]::FLOAT[], [1,1]::FLOAT[], [0,0]::FLOAT[], 0.1, 'mass_weighted')
+
+statement error
+SELECT sm_ilr_forward(0, 0.5, 0.5)
+
+statement error
+SELECT sm_ilr_forward(-0.1, 0.5, 0.6)
+
+statement error
+SELECT sm_ilr_forward('NaN'::DOUBLE, 0.5, 0.5)
+
+statement error
+SELECT sm_ilr_forward('Infinity'::DOUBLE, 0.5, 0.5)
+
+statement error
+SELECT sm_ilr_inverse('NaN'::DOUBLE, 0)
+
+statement error
+SELECT sm_ilr_inverse(0, '-Infinity'::DOUBLE)
+
+statement error
+SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 0, 1, 'bogus')
+
+statement error
+SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 'NaN'::DOUBLE, 1, 'mass_g_cm2')
+
+statement error
+SELECT sm_integrate_mass_stock({'bounds_m':[0,5]::FLOAT[],'c0':[1,2]::FLOAT[],'c1':[0]::FLOAT[],'c2':[0]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 0, 1, 'mass_g_cm2')
+
+statement error
+SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 0, 1, 'depth_cm')
+
+statement error
+SELECT sm_ilr_forward(a, 0.5, 0.5) FROM (VALUES (0.2), (0.0)) t(a)
