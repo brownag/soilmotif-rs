@@ -34,9 +34,39 @@ Units: stock Mg C/ha, fine-earth mass g/cm2, depth cm. Invalid input raises `soi
 | `sm_integrate_mass_stock(spline, a DOUBLE, b DOUBLE, space VARCHAR)` | DOUBLE stock (Mg C/ha); `space` is `'depth_cm'` or `'mass_g_cm2'` |
 | `sm_ilr_forward(x0, x1, x2 DOUBLE)` | `STRUCT(z1, z2)` (sand, silt, clay) |
 | `sm_ilr_inverse(z1, z2 DOUBLE)` | `STRUCT(x0, x1, x2)` |
-| `read_soilmotif_zarr(path, mode := 'esm', property := 'soc', m_a := 0.0, m_b, y_min, y_max, x_min, x_max)` | table `(y, x, soc_stock_mg_ha, fine_earth_mass_g_cm2, equiv_depth_cm)`, all DOUBLE |
+| `read_soilmotif_zarr(path, mode := 'esm', property := 'soc', m_a := 0.0, m_b, y_min, y_max, x_min, x_max, decode_policy := 'serial')` | table `(y, x, soc_stock_mg_ha, fine_earth_mass_g_cm2, equiv_depth_cm)`, all DOUBLE |
 
 `read_soilmotif_zarr` reads a local directory or an `http(s)://` store. `mode := 'depth'` takes `z_a`/`z_b` (cm) instead of `m_a`/`m_b`. The bbox is required and inclusive on pixel centres; only intersecting tiles are fetched. The store must hold `z_max`, `m_max`, the property arrays, `boundary_m` (and `boundary_z` for depth output); only `piecewise_quad_mass_space` is supported. Row order is unspecified.
+
+### Opt in to parallel local decode
+
+Set `SOILMOTIF_DECODE_WORKERS` to a positive integer before starting the
+process that loads DuckDB. For example, start an application with
+`SOILMOTIF_DECODE_WORKERS=2 python app.py`, then opt in for a local scan:
+
+```sql
+SELECT * FROM read_soilmotif_zarr(
+    '/path/to/store', m_a := 5.0, m_b := 30.0,
+    y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0,
+    decode_policy := 'shared'
+);
+```
+
+Use `decode_policy := 'borrow'` in the same query to request exclusive use
+of the pool. A borrow request falls back to serial when the pool is busy.
+Shared scans use the same process-wide pool and fall back to serial while
+it is borrowed. The budget caps extension-owned decode workers, separately
+from DuckDB's `threads` setting and the process's CPU allocation. Unset or
+zero disables the pool. The default policy is `serial`; HTTP scans always
+decode serially.
+
+On the [measured 2000×2000 fixture](../../planning/SCAN_PERFORMANCE.md#2026-12-17--duckdb-decode-policies-and-actual-writer-layout-g33g36),
+both opt-in policies helped isolated full scans. Under concurrent load, the
+effect depended on the store layout, CPU allocation and worker budget.
+Compare both client latency and whole-batch time against `serial` with your
+own workload. The writer default performed well in the local tmpfs and
+delayed loopback tests; benchmark your own transport and bounding boxes
+before changing layout.
 
 ## Joining with community `zarr`
 
