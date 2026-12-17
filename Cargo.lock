@@ -2572,6 +2572,7 @@ dependencies = [
  "fearless_simd",
  "libm",
  "proptest",
+ "serde_json",
  "soilmotif-core",
 ]
 
