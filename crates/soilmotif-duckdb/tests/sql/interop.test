@@ -1,0 +1,107 @@
+# Join of community zarr v0.2.2 `read_zarr` (unmodified emit_interop_stores unsharded_f32.zarr) with
+# `read_soilmotif_zarr` (native zarr_fixture store, which has the boundary arrays the interop store lacks),
+# in one connection, over local paths and loopback HTTP (tests/support/interop/setup.py).
+# Interop grid: y {45.0, 44.99} x x {-120.0, -119.99, -119.98}; written values (horizon 0):
+#   soc_c0  y=45.0: 32 34 35, y=44.99: 30 29 31 (sum 191);  z_max y=45.0: 30 32 34, y=44.99: 28 35 36.
+# The native fixture holds the same six coordinates (k/100 doubles), so the join must give exactly 6 rows.
+# Native stock/mass/depth are checked against expected.csv (core kernels): |a-b| <= 1e-9 * max(1, |b|).
+
+statement ok
+SET extension_directory = '${EXT_DIR}'
+
+statement ok
+INSTALL zarr FROM community
+
+statement ok
+LOAD zarr
+
+statement ok
+CREATE MACRO sm_close(a, b) AS (a IS NULL AND b IS NULL) OR (a IS NOT NULL AND b IS NOT NULL AND abs(a - b) <= 1e-9 * greatest(1.0, abs(b)))
+
+# both extensions are callable in this connection
+query I
+SELECT count(*) FROM duckdb_functions() WHERE function_name IN ('read_zarr', 'read_soilmotif_zarr', 'sm_fit_mass_spline', 'sm_ilr_forward')
+----
+4
+
+# coordinate alignment: every interop pixel exists exactly on the native grid
+query II
+SELECT count(*), count(DISTINCT (i.y, i.x)) FROM read_zarr('${ILOCAL}', array_path := 'soc_c0') i JOIN read_csv('${EXPECTED}') e ON i.y = e.y AND i.x = e.x WHERE i.horizon = 0
+----
+6 6
+
+# LOCAL: soc_c0 anchors (per pixel), exact row count, native values vs expected.csv, no nodata
+query ITI
+SELECT count(*), string_agg(CAST(i.soc_c0 AS INTEGER)::VARCHAR, ',' ORDER BY i.y DESC, i.x), sum(CAST(i.soc_c0 AS INTEGER))
+FROM read_zarr('${ILOCAL}', array_path := 'soc_c0') i
+JOIN read_soilmotif_zarr('${LOCAL}', m_a := 5.0, m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+WHERE i.horizon = 0
+----
+6 32,34,35,30,29,31 191
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL OR t.soc_stock_mg_ha <= 0)
+FROM read_zarr('${ILOCAL}', array_path := 'soc_c0') i
+JOIN read_soilmotif_zarr('${LOCAL}', m_a := 5.0, m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+WHERE i.horizon = 0
+----
+6 0 0
+
+# LOCAL: z_max from the interop store joined to native output, plus sm_ilr round trip on the joined rows
+query IT
+SELECT count(*), string_agg(CAST(z.z_max AS INTEGER)::VARCHAR, ',' ORDER BY z.y DESC, z.x)
+FROM read_zarr('${ILOCAL}', array_path := 'z_max') z
+JOIN read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON z.y = t.y AND z.x = t.x
+----
+6 30,32,34,28,35,36
+
+query II
+SELECT count(*), count(*) FILTER (WHERE abs(r.x0 - 0.2) < 1e-12 AND abs(r.x1 - 0.5) < 1e-12 AND abs(r.x2 - 0.3) < 1e-12)
+FROM (
+  SELECT sm_ilr_inverse(f.z1, f.z2) AS r
+  FROM (SELECT sm_ilr_forward(0.2 + 0.0 * CAST(i.soc_c0 AS DOUBLE), 0.5, 0.3) AS f
+        FROM read_zarr('${ILOCAL}', array_path := 'soc_c0') i
+        JOIN read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+        WHERE i.horizon = 0)
+)
+----
+6 6
+
+# URL: soc_c0 anchors (per pixel), exact row count, native values vs expected.csv, no nodata
+query ITI
+SELECT count(*), string_agg(CAST(i.soc_c0 AS INTEGER)::VARCHAR, ',' ORDER BY i.y DESC, i.x), sum(CAST(i.soc_c0 AS INTEGER))
+FROM read_zarr('${IURL}', array_path := 'soc_c0') i
+JOIN read_soilmotif_zarr('${URL}', m_a := 5.0, m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+WHERE i.horizon = 0
+----
+6 32,34,35,30,29,31 191
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL OR t.soc_stock_mg_ha <= 0)
+FROM read_zarr('${IURL}', array_path := 'soc_c0') i
+JOIN read_soilmotif_zarr('${URL}', m_a := 5.0, m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+WHERE i.horizon = 0
+----
+6 0 0
+
+# URL: z_max from the interop store joined to native output, plus sm_ilr round trip on the joined rows
+query IT
+SELECT count(*), string_agg(CAST(z.z_max AS INTEGER)::VARCHAR, ',' ORDER BY z.y DESC, z.x)
+FROM read_zarr('${IURL}', array_path := 'z_max') z
+JOIN read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON z.y = t.y AND z.x = t.x
+----
+6 30,32,34,28,35,36
+
+query II
+SELECT count(*), count(*) FILTER (WHERE abs(r.x0 - 0.2) < 1e-12 AND abs(r.x1 - 0.5) < 1e-12 AND abs(r.x2 - 0.3) < 1e-12)
+FROM (
+  SELECT sm_ilr_inverse(f.z1, f.z2) AS r
+  FROM (SELECT sm_ilr_forward(0.2 + 0.0 * CAST(i.soc_c0 AS DOUBLE), 0.5, 0.3) AS f
+        FROM read_zarr('${IURL}', array_path := 'soc_c0') i
+        JOIN read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.99, y_max := 45.0, x_min := -120.0, x_max := -119.98) t ON i.y = t.y AND i.x = t.x
+        WHERE i.horizon = 0)
+)
+----
+6 6
