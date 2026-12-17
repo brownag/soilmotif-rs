@@ -40,7 +40,7 @@ For R changes, edit only here, then in {soilmotif} run `make sync` (sync script,
 
 ## Infrastructure
 
-- The workspace minimum is Rust 1.81 (`crates/soilmotif-arrow` requires Rust 1.88; `crates/soilmotif-zarr` and `crates/soilmotif-duckdb` require Rust 1.91). Gates: `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo +1.81.0 test --workspace --exclude soilmotif-arrow --exclude soilmotif-zarr --exclude soilmotif-duckdb --locked && cargo +1.88.0 test -p soilmotif-arrow --locked && cargo +stable test -p soilmotif-zarr --locked && cargo +stable test -p soilmotif-duckdb --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
+- The workspace minimum is Rust 1.81 (`crates/soilmotif-arrow` and `crates/soilmotif-py` require Rust 1.88; `crates/soilmotif-zarr` and `crates/soilmotif-duckdb` require Rust 1.91). Gates: `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo +1.81.0 test --workspace --exclude soilmotif-arrow --exclude soilmotif-zarr --exclude soilmotif-duckdb --exclude soilmotif-py --locked && cargo +1.88.0 test -p soilmotif-arrow -p soilmotif-py --locked && cargo +stable test -p soilmotif-zarr --locked && cargo +stable test -p soilmotif-duckdb --locked && cargo +1.81.0 fmt --all -- --check && cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked`.
 - Verify the `no_std` build with `cargo +1.81.0 build -p soilmotif-core --target wasm32-unknown-unknown --locked` after installing that Rust target.
 - The Python reference requires Python 3.12 or later. Its dependencies and lockfile are under `reference/`.
 

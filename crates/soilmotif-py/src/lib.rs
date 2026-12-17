@@ -5,7 +5,9 @@ use std::sync::Arc;
 use arrow_array::builder::StringBuilder;
 use arrow_array::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use arrow_array::ffi_stream::FFI_ArrowArrayStream;
-use arrow_array::{Array, ArrayRef, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray};
+use arrow_array::{
+    Array, ArrayRef, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray,
+};
 use arrow_schema::{DataType, Field, Schema};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -71,10 +73,7 @@ impl ArrowBatchCapsule {
     }
 }
 
-fn export_to_pyarrow<'py>(
-    py: Python<'py>,
-    batch: RecordBatch,
-) -> PyResult<Bound<'py, PyAny>> {
+fn export_to_pyarrow<'py>(py: Python<'py>, batch: RecordBatch) -> PyResult<Bound<'py, PyAny>> {
     let capsule_obj = Py::new(py, ArrowBatchCapsule { batch })?;
     let pa = py.import("pyarrow")?;
     pa.getattr("record_batch")?.call1((capsule_obj,))
@@ -103,14 +102,15 @@ fn import_from_py<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Rec
     }
 
     if obj.hasattr("__arrow_c_stream__")? {
-        let stream_cap: Bound<'py, PyCapsule> = obj.call_method0("__arrow_c_stream__")?.extract()?;
+        let stream_cap: Bound<'py, PyCapsule> =
+            obj.call_method0("__arrow_c_stream__")?.extract()?;
         let stream_ptr = stream_cap
             .pointer_checked(Some(c"arrow_array_stream"))?
             .cast::<FFI_ArrowArrayStream>();
         // SAFETY: `import_stream_from_raw` moves callbacks out of the stream and
         // marks the source capsule released.
-        let reader = unsafe { import_stream_from_raw(stream_ptr.as_ptr()) }
-            .map_err(adapter_err_to_py)?;
+        let reader =
+            unsafe { import_stream_from_raw(stream_ptr.as_ptr()) }.map_err(adapter_err_to_py)?;
         let mut batches = Vec::new();
         for item in reader {
             let batch = item.map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -206,7 +206,11 @@ fn concat_stock_batches(
     let mut z_bottom = Vec::with_capacity(total_rows);
     let mut stock = Vec::with_capacity(total_rows);
     for b in batches {
-        for (dst, col_idx) in [(&mut z_top, 1usize), (&mut z_bottom, 2usize), (&mut stock, 3usize)] {
+        for (dst, col_idx) in [
+            (&mut z_top, 1usize),
+            (&mut z_bottom, 2usize),
+            (&mut stock, 3usize),
+        ] {
             let arr = b
                 .column(col_idx)
                 .as_any()
@@ -300,10 +304,8 @@ fn stock_batch<'py>(
             ]));
             RecordBatch::new_empty(schema)
         }
-        [(z_top, z_bottom)] => {
-            stock_to_record_batch(&csr, lambda.as_slice(), *z_top, *z_bottom)
-                .map_err(adapter_err_to_py)?
-        }
+        [(z_top, z_bottom)] => stock_to_record_batch(&csr, lambda.as_slice(), *z_top, *z_bottom)
+            .map_err(adapter_err_to_py)?,
         many => {
             let mut per_interval = Vec::with_capacity(many.len());
             for &(z_top, z_bottom) in many {
