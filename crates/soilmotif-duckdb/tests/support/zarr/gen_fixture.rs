@@ -1,7 +1,8 @@
 //! Multi-tile `soilmotif.v1` fixture for `read_soilmotif_zarr` tests.
 //!
-//! Usage: `zarr_fixture <out_dir> [ny nx]`. Writes `store/` (H=4, one 32x32 tile per
-//! shard file). Without dimensions, also writes `store_noz/` (no `boundary_z`) and
+//! Usage: `zarr_fixture <out_dir> [ny nx [writer-default|single|grouped]]`.
+//! Writes `store/` (H=4, one 32x32 tile per shard file when no layout is named).
+//! Without dimensions, also writes `store_noz/` (no `boundary_z`) and
 //! `expected.csv` computed with the core kernels from the values read back from `store/`.
 //! Sized fixtures are intended for benchmarks and omit those additional outputs.
 //! Coordinates are k/100 so SQL decimal literals equal the stored f64 exactly.
@@ -23,20 +24,36 @@ const H: usize = 4;
 const NY: usize = 80;
 const NX: usize = 90;
 const TILE: u64 = 32;
+const USAGE: &str = "usage: zarr_fixture <out_dir> [ny nx [writer-default|single|grouped]]";
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let out = std::path::PathBuf::from(args.next().expect("usage: zarr_fixture <out_dir> [ny nx]"));
-    let (ny, nx, standard_fixture) = match (args.next(), args.next(), args.next()) {
-        (None, None, None) => (NY, NX, true),
-        (Some(ny), Some(nx), None) => (
+    let out = std::path::PathBuf::from(args.next().expect(USAGE));
+    let (ny, nx, standard_fixture, layout) = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => (NY, NX, true, None),
+        (Some(ny), Some(nx), layout) => (
             ny.parse().expect("ny must be a positive integer"),
             nx.parse().expect("nx must be a positive integer"),
             false,
+            layout,
         ),
-        _ => panic!("usage: zarr_fixture <out_dir> [ny nx]"),
+        _ => panic!("{USAGE}"),
     };
+    assert!(args.next().is_none(), "{USAGE}");
     assert!(ny > 0 && nx > 0, "ny and nx must be positive");
+    let defaults = WriterConfig::default();
+    let config = match layout.as_deref() {
+        None => defaults
+            .with_subchunk_shape([H as u64, TILE, TILE])
+            .with_outer_shard_shape([H as u64, TILE, TILE]),
+        Some("writer-default") => defaults,
+        Some("single") => {
+            let shape = defaults.subchunk_shape;
+            defaults.with_outer_shard_shape(shape)
+        }
+        Some("grouped") => defaults.with_outer_shard_shape([H as u64, 128, 128]),
+        Some(_) => panic!("{USAGE}"),
+    };
     let n = ny * nx;
     let y: Vec<f64> = (0..ny).map(|i| (4500 - i as i64) as f64 / 100.0).collect();
     let x: Vec<f64> = (0..nx)
@@ -127,9 +144,6 @@ fn main() {
         properties,
         basis_tables: None,
     };
-    let config = WriterConfig::default()
-        .with_subchunk_shape([H as u64, TILE, TILE])
-        .with_outer_shard_shape([H as u64, TILE, TILE]);
     let stores = if standard_fixture {
         vec![("store", true), ("store_noz", false)]
     } else {
