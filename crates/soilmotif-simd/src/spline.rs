@@ -7,9 +7,11 @@
 //!
 //! * [`eval_batch`] matches core `spline::evaluate` with `ClampPolicy::None`
 //!   for in-domain `x`. Out-of-domain `x` is not an error: it uses the first
-//!   (below) or last (above) segment's polynomial; NaN `x` gives NaN.
+//!   (below) or last (above) segment's polynomial; NaN `x` gives NaN. With
+//!   `h = 0`, it writes `0.0` to every output.
 //! * [`stock_batch`] matches core `integrate::stock_mass_space` (Mg C/ha); the
 //!   query is clipped to the spline extent. Inputs are assumed validated.
+//!   With `h = 0`, it writes `0.0` to every output.
 
 use crate::{level, Level, SimdError, MAX_H};
 
@@ -52,7 +54,8 @@ impl SplineSoa<'_> {
     }
 }
 
-/// `out[p] = spline_p(x[p])` using the best available level.
+/// `out[p] = spline_p(x[p])` using the best available level; with `h = 0`,
+/// writes `0.0` to every output.
 pub fn eval_batch(s: &SplineSoa, x: &[f64], out: &mut [f64]) -> Result<(), SimdError> {
     eval_batch_with(level(), s, x, out)
 }
@@ -68,6 +71,10 @@ pub fn eval_batch_with(
     if x.len() != s.n || out.len() != s.n {
         return Err(SimdError::LengthMismatch);
     }
+    if s.h == 0 {
+        out.fill(0.0);
+        return Ok(());
+    }
     #[cfg(feature = "simd")]
     fearless_simd::dispatch!(level, simd => simd_impl::eval_simd(simd, s, x, out));
     #[cfg(not(feature = "simd"))]
@@ -81,6 +88,7 @@ pub fn eval_batch_with(
 }
 
 /// `out[p]` = stock (Mg C/ha) of profile `p` between mass `m_a[p]` and `m_b[p]`.
+/// With `h = 0`, writes `0.0` to every output.
 pub fn stock_batch(
     s: &SplineSoa,
     m_a: &[f64],
@@ -101,6 +109,10 @@ pub fn stock_batch_with(
     s.validate()?;
     if m_a.len() != s.n || m_b.len() != s.n || out.len() != s.n {
         return Err(SimdError::LengthMismatch);
+    }
+    if s.h == 0 {
+        out.fill(0.0);
+        return Ok(());
     }
     #[cfg(feature = "simd")]
     fearless_simd::dispatch!(level, simd => simd_impl::stock_simd(simd, s, m_a, m_b, out));

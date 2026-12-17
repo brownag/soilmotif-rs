@@ -35,7 +35,7 @@ Against `soilmotif-core` on identical inputs: `|a - b| <= 1e-12 * max(1, |b|)` (
 - `fast_exp_simd` clamps its input to `[-87.3, 88.3]`. Results outside that range are wrong (for example `exp(-100)` returns `exp(-87.3)`); there is no `inf` and no denormal output. This is fine for a sigmoid.
 - `eval_batch` outside the profile domain uses the edge segment (no error, unlike core). NaN input gives NaN.
 - Kernels do not validate profiles (monotonic bounds, finite values, coherent geometry); validate upstream.
-- With `h = 0` and `n > 0`, the spline kernels leave `out` unwritten; the mapping kernels write 0.
+- With `h = 0` and `n > 0`, the spline and mapping kernels write 0 to every output.
 
 ## Benchmarks
 

@@ -262,6 +262,39 @@ fn edges() {
 }
 
 #[test]
+fn zero_horizons_write_zero_after_length_validation() {
+    let profiles = vec![(vec![0.0], vec![]); 3];
+    let o = Owned::new(&profiles, 0, 0.0);
+    let s = o.soa();
+    let xs = [0.0; 3];
+    let masses_a = [0.0; 3];
+    let masses_b = [1.0; 3];
+    let mut out = [f64::NAN; 3];
+
+    eval_batch(&s, &xs, &mut out).unwrap();
+    assert_eq!(out, [0.0; 3]);
+    out.fill(f64::NAN);
+    eval_batch_with(level(), &s, &xs, &mut out).unwrap();
+    assert_eq!(out, [0.0; 3]);
+
+    out.fill(f64::NAN);
+    stock_batch(&s, &masses_a, &masses_b, &mut out).unwrap();
+    assert_eq!(out, [0.0; 3]);
+    out.fill(f64::NAN);
+    stock_batch_with(level(), &s, &masses_a, &masses_b, &mut out).unwrap();
+    assert_eq!(out, [0.0; 3]);
+
+    assert_eq!(
+        eval_batch_with(level(), &s, &xs, &mut out[..2]),
+        Err(SimdError::LengthMismatch)
+    );
+    assert_eq!(
+        stock_batch_with(level(), &s, &masses_a, &masses_b, &mut out[..2]),
+        Err(SimdError::LengthMismatch)
+    );
+}
+
+#[test]
 fn n_zero_and_too_many_horizons() {
     let empty = SplineSoa {
         n: 0,
