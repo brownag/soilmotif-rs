@@ -14,4 +14,10 @@ extension = ["dep:duckdb", "duckdb/loadable-extension", "duckdb/vscalar"]
 [dependencies]
 soilmotif-core = { path = "../soilmotif-core" }
 soilmotif-zarr = { path = "../soilmotif-zarr" }
+zarrs = "0.23"
+zarrs_http = "0.3"
 duckdb = { version = "=1.20001.0", default-features = false, optional = true }
+
+[[example]]
+name = "zarr_fixture"
+path = "tests/support/zarr/gen_fixture.rs"

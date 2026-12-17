@@ -1,0 +1,197 @@
+# read_soilmotif_zarr over the generated multi-tile fixture (tests/support/zarr/setup.py).
+# Tolerance: sm_close allows |a-b| <= 1e-9 * max(1, |b|) (expected.csv holds 18-digit values
+# from the same f64 core kernels over the stored data); NULLs must match exactly.
+# Pruning: queries on *_DENIED must succeed (a read of an out-of-bbox tile fails), the control
+# on LOCAL_DENIED / URL_CTL must fail with the denial error; setup.py teardown asserts counters.
+
+statement ok
+CREATE MACRO sm_close(a, b) AS (a IS NULL AND b IS NULL) OR (a IS NOT NULL AND b IS NOT NULL AND abs(a - b) <= 1e-9 * greatest(1.0, abs(b)))
+
+# LOCAL: full bbox, stock/mass/depth vs expected.csv
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL}', m_a := 5.0, m_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_all) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_all)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL}', m_b := 1000000.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_depth)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL}', mode := 'depth', z_a := 0.0, z_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+# LOCAL: partial bbox, inclusive on pixel centres (11 x 21)
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL}', m_a := 5.0, m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+231 0 0
+
+query IIIII
+SELECT count(*), min(y), max(y), min(x), max(x) FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6)
+----
+231 44.8 44.9 -119.8 -119.6
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.801, y_max := 44.9, x_min := -119.8, x_max := -119.6)
+----
+210
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL}', m_a := 5.0, m_b := 30.0, y_min := 44.5, y_max := 44.5, x_min := -119.5, x_max := -119.5) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+1 0 0
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.95, y_max := 60.0, x_min := -130.0, x_max := 0.0)
+----
+540
+
+# LOCAL: empty intersections
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 10.0, y_max := 11.0, x_min := -119.8, x_max := -119.6)
+----
+0
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.801, y_max := 44.809, x_min := -119.8, x_max := -119.6)
+----
+0
+
+# URL: full bbox, stock/mass/depth vs expected.csv
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL}', m_a := 5.0, m_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_all) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_all)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL}', m_b := 1000000.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_depth)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL}', mode := 'depth', z_a := 0.0, z_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+7200 0 2
+
+# URL: partial bbox, inclusive on pixel centres (11 x 21)
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL}', m_a := 5.0, m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+231 0 0
+
+query IIIII
+SELECT count(*), min(y), max(y), min(x), max(x) FROM read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6)
+----
+231 44.8 44.9 -119.8 -119.6
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.801, y_max := 44.9, x_min := -119.8, x_max := -119.6)
+----
+210
+
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL}', m_a := 5.0, m_b := 30.0, y_min := 44.5, y_max := 44.5, x_min := -119.5, x_max := -119.5) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+1 0 0
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.95, y_max := 60.0, x_min := -130.0, x_max := 0.0)
+----
+540
+
+# URL: empty intersections
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 10.0, y_max := 11.0, x_min := -119.8, x_max := -119.6)
+----
+0
+
+query I
+SELECT count(*) FROM read_soilmotif_zarr('${URL}', m_b := 30.0, y_min := 44.801, y_max := 44.809, x_min := -119.8, x_max := -119.6)
+----
+0
+
+# pruning (LOCAL_DENIED): partial bbox succeeds although 7 of 9 tiles are unreadable
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${LOCAL_DENIED}', m_a := 5.0, m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+231 0 0
+
+# pruning (URL_DENIED): partial bbox succeeds although 7 of 9 tiles are unreadable
+query III
+SELECT count(*), count(*) FILTER (WHERE NOT sm_close(t.soc_stock_mg_ha, e.stock_esm) OR NOT sm_close(t.fine_earth_mass_g_cm2, e.mass_esm) OR NOT sm_close(t.equiv_depth_cm, e.depth_esm)), count(*) FILTER (WHERE t.soc_stock_mg_ha IS NULL)
+FROM read_soilmotif_zarr('${URL_DENIED}', m_a := 5.0, m_b := 30.0, y_min := 44.8, y_max := 44.9, x_min := -119.8, x_max := -119.6) t JOIN read_csv('${EXPECTED}') e ON t.y = e.y AND t.x = e.x
+----
+231 0 0
+
+# control: the full bbox must hit a denied tile and fail with the denial error
+statement error
+SELECT count(*) FROM read_soilmotif_zarr('${LOCAL_DENIED}', m_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11)
+----
+ermission denied
+
+statement error
+SELECT count(*) FROM read_soilmotif_zarr('${URL_CTL}', m_b := 30.0, y_min := 44.21, y_max := 45.0, x_min := -120.0, x_max := -119.11)
+----
+403
+
+# bind error: missing bound
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.0, x_min := -120.0, x_max := -119.0)
+----
+missing required parameter y_max
+
+# bind error: min > max
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 45.0, y_max := 44.0, x_min := -120.0, x_max := -119.0)
+----
+y_min <= y_max
+
+# bind error: non-finite bound
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', m_b := 30.0, y_min := 44.0, y_max := 'NaN'::DOUBLE, x_min := -120.0, x_max := -119.0)
+----
+must be finite
+
+# bind error: missing m_b
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0)
+----
+missing required parameter m_b
+
+# bind error: unknown mode
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', mode := 'bogus', m_b := 30.0, y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0)
+----
+unknown mode
+
+# bind error: unknown property
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL}', property := 'clay', m_b := 30.0, y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0)
+----
+unknown scalar property
+
+# bind error: missing array
+statement error
+SELECT * FROM read_soilmotif_zarr('${LOCAL_NOZ}', m_b := 30.0, y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0)
+----
+store lacks boundary_z
+
+# bind error: no store
+statement error
+SELECT * FROM read_soilmotif_zarr('/nonexistent/store', m_b := 30.0, y_min := 44.0, y_max := 45.0, x_min := -120.0, x_max := -119.0)
+----
+soilmotif: read_soilmotif_zarr

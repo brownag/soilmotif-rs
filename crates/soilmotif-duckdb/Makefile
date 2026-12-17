@@ -19,6 +19,7 @@ release:
 	$(PYTHON) scripts/stamp-extension.py -l $(call LIB,release) -n soilmotif -o build/release/soilmotif.duckdb_extension -p $(PLATFORM) -dv $(C_API_VERSION) -ev $(EXT_VERSION)
 
 test: debug
+	$(if $(wildcard tests/support/*/setup.py),cargo build --locked --examples)
 	$(PYTHON) scripts/run-slt.py $(CURDIR)/build/debug/soilmotif.duckdb_extension $(TEST)
 
 clean:

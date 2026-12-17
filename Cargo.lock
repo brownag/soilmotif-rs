@@ -2525,6 +2525,8 @@ dependencies = [
  "duckdb",
  "soilmotif-core",
  "soilmotif-zarr",
+ "zarrs",
+ "zarrs_http",
 ]
 
 [[package]]
