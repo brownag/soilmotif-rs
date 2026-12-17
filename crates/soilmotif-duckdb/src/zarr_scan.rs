@@ -493,23 +493,61 @@ impl Source {
 }
 
 #[cfg(feature = "extension")]
+mod decode_pool;
+
+#[cfg(feature = "extension")]
 mod vtab {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use duckdb::core::{DataChunkHandle, LogicalTypeHandle, LogicalTypeId};
     use duckdb::vtab::{BindInfo, InitInfo, TableFunctionInfo, VTab};
 
+    use super::decode_pool::{self, Admission, Policy};
     use super::*;
 
     pub struct Bind {
         params: Params,
         source: Source,
         tiles: Vec<Tile>,
+        policy: Policy,
     }
 
-    /// Streaming cursor: one tile buffered at a time.
     pub struct Init {
-        state: Mutex<(usize, Vec<Row>, usize)>, // (next tile, rows of current tile, row cursor)
+        state: Mutex<Cursor>,
+    }
+
+    #[derive(Default)]
+    struct Cursor {
+        next_tile: usize,
+        rows: Vec<Row>,
+        next_row: usize,
+        decoded: VecDeque<Result<DecodedTile, String>>,
+        admission: Option<Admission<'static>>,
+    }
+
+    impl Cursor {
+        fn read_next_tile(&mut self, bind: &Bind) -> Result<(), BoxErr> {
+            let tile = &bind.tiles[self.next_tile];
+            if let Some(admission) = &self.admission {
+                if self.decoded.is_empty() {
+                    self.decoded =
+                        admission.decode_window(self.next_tile, bind.tiles.len(), |index| {
+                            bind.source
+                                .decode_tile(&bind.params, &bind.tiles[index])
+                                .map_err(|e| e.to_string())
+                        });
+                }
+                let decoded = self.decoded.pop_front().expect("nonempty decode window")?;
+                bind.source
+                    .compute_tile(&bind.params, tile, &decoded, &mut self.rows)?;
+            } else {
+                bind.source.read_tile(&bind.params, tile, &mut self.rows)?;
+            }
+            self.next_tile += 1;
+            self.next_row = 0;
+            Ok(())
+        }
     }
 
     pub struct ReadSoilmotifZarr;
@@ -572,6 +610,20 @@ mod vtab {
                 x_min,
                 x_max,
             };
+            let policy = if path.starts_with("http://") || path.starts_with("https://") {
+                Policy::Serial
+            } else {
+                match str_param(b, "decode_policy", "serial").as_str() {
+                    "serial" => Policy::Serial,
+                    "shared" => Policy::Shared,
+                    "borrow" => Policy::Borrow,
+                    p => {
+                        return Err(err(format!(
+                            "unknown decode_policy '{p}' (serial|shared|borrow)"
+                        )))
+                    }
+                }
+            };
             let source = Source::open(&path)?;
             let tiles = source.plan(&params)?;
             for (name, ty) in [
@@ -587,13 +639,20 @@ mod vtab {
                 params,
                 source,
                 tiles,
+                policy,
             })
         }
 
         fn init(i: &InitInfo) -> Result<Init, BoxErr> {
             i.set_max_threads(1);
+            // SAFETY: DuckDB passes the Bind created by this table function
+            // and keeps it alive for the init callback.
+            let bind = unsafe { &*i.get_bind_data::<Bind>() };
             Ok(Init {
-                state: Mutex::new((0, Vec::new(), 0)),
+                state: Mutex::new(Cursor {
+                    admission: decode_pool::admit(bind.policy, !bind.tiles.is_empty())?,
+                    ..Cursor::default()
+                }),
             })
         }
 
@@ -604,17 +663,18 @@ mod vtab {
             let mut n = 0;
             let mut cols: Vec<_> = (0..5).map(|c| out.flat_vector(c)).collect();
             while n < cap {
-                if st.2 >= st.1.len() {
-                    if st.0 >= bind.tiles.len() {
+                if st.next_row >= st.rows.len() {
+                    if st.next_tile >= bind.tiles.len() {
                         break;
                     }
-                    let tile = &bind.tiles[st.0];
-                    bind.source.read_tile(&bind.params, tile, &mut st.1)?;
-                    st.0 += 1;
-                    st.2 = 0;
+                    if let Err(e) = st.read_next_tile(bind) {
+                        st.decoded.clear();
+                        st.admission = None;
+                        return Err(e);
+                    }
                     continue;
                 }
-                let row = &st.1[st.2];
+                let row = &st.rows[st.next_row];
                 // SAFETY: columns 0..5 are DOUBLE vectors of capacity `cap`; n < cap.
                 unsafe {
                     cols[0].as_mut_slice::<f64>()[n] = row.y;
@@ -628,8 +688,11 @@ mod vtab {
                     }
                     None => (0..3).for_each(|k| cols[2 + k].set_null(n)),
                 }
-                st.2 += 1;
+                st.next_row += 1;
                 n += 1;
+            }
+            if st.next_tile == bind.tiles.len() && st.next_row == st.rows.len() {
+                st.admission = None;
             }
             out.set_len(n);
             Ok(())
@@ -644,6 +707,7 @@ mod vtab {
             let s = || LogicalTypeHandle::from(LogicalTypeId::Varchar);
             Some(vec![
                 ("mode".into(), s()),
+                ("decode_policy".into(), s()),
                 ("property".into(), s()),
                 ("m_a".into(), d()),
                 ("m_b".into(), d()),

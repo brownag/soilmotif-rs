@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["simd"]
 simd = ["dep:soilmotif-simd"]
 # Loadable-extension stubs replace libduckdb; keep off for normal workspace builds/tests.
-extension = ["dep:duckdb", "duckdb/loadable-extension", "duckdb/vscalar"]
+extension = ["dep:duckdb", "dep:rayon", "duckdb/loadable-extension", "duckdb/vscalar"]
 
 [dependencies]
 soilmotif-core = { path = "../soilmotif-core" }
@@ -20,6 +20,7 @@ soilmotif-zarr = { path = "../soilmotif-zarr" }
 zarrs = "0.23"
 zarrs_http = "0.3"
 duckdb = { version = "=1.20001.0", default-features = false, optional = true }
+rayon = { version = "1.12", optional = true }
 
 [dev-dependencies]
 criterion = { version = "=0.8.2", default-features = false }
