@@ -172,6 +172,7 @@ pub fn compute_tile<S: ?Sized + ReadableStorageTraits + 'static>(
     let mut segs = vec![QuadCoeffs::default(); nh];
     let mut bm = vec![0.0f32; nh + 1];
     let mut bz = vec![0.0f32; nh + 1];
+    let mut scratch = PixelScratch::new(nh);
     out.clear();
     for iy in 0..ny {
         for ix in 0..nx {
@@ -193,7 +194,7 @@ pub fn compute_tile<S: ?Sized + ReadableStorageTraits + 'static>(
                 }
                 bm[nh] = m_max;
                 bz[nh] = z_max;
-                vals = pixel(p, &segs, &bm, &bz)
+                vals = pixel(p, &segs, &bm, &bz, &mut scratch)
                     .map_err(|e| err(format!("pixel (y={y}, x={x}): {e}")))?;
             }
             out.push(Row { y, x, vals });
@@ -213,6 +214,24 @@ fn read_tile<S: ?Sized + ReadableStorageTraits + 'static>(
     compute_tile(r, p, t, &decoded, out)
 }
 
+/// Reusable per-tile working buffers for [`pixel`], sized once for `nh` horizons.
+#[doc(hidden)]
+pub struct PixelScratch {
+    dm: Vec<f64>,
+    bounds_z: Vec<(f64, f64)>,
+}
+
+impl PixelScratch {
+    /// Allocate scratch for `nh` horizons.
+    #[doc(hidden)]
+    pub fn new(nh: usize) -> Self {
+        Self {
+            dm: Vec::with_capacity(nh),
+            bounds_z: Vec::with_capacity(nh),
+        }
+    }
+}
+
 /// Stock, integrated mass and equivalent depth of one pixel; `None` when non-finite (nodata).
 #[doc(hidden)]
 pub fn pixel(
@@ -220,20 +239,23 @@ pub fn pixel(
     segs: &[QuadCoeffs],
     bm: &[f32],
     bz: &[f32],
+    scratch: &mut PixelScratch,
 ) -> Result<Option<[f64; 3]>, String> {
     if bm.iter().chain(bz).any(|v| !v.is_finite()) {
         return Ok(None);
     }
-    let dm: Vec<f64> = bm
-        .windows(2)
-        .map(|w| f64::from(w[1]) - f64::from(w[0]))
-        .collect();
-    let bounds_z: Vec<(f64, f64)> = bz
-        .windows(2)
-        .map(|w| (f64::from(w[0]), f64::from(w[1])))
-        .collect();
+    scratch.dm.clear();
+    scratch
+        .dm
+        .extend(bm.windows(2).map(|w| f64::from(w[1]) - f64::from(w[0])));
+    scratch.bounds_z.clear();
+    scratch
+        .bounds_z
+        .extend(bz.windows(2).map(|w| (f64::from(w[0]), f64::from(w[1]))));
+    let dm = &scratch.dm;
+    let bounds_z = &scratch.bounds_z;
     let (ma, mb) = if p.depth {
-        let map = |z| depth_to_mass(z, &bounds_z, &dm).map_err(|e| format!("{e:?}"));
+        let map = |z| depth_to_mass(z, bounds_z, dm).map_err(|e| format!("{e:?}"));
         (map(p.a)?, map(p.b)?)
     } else {
         (p.a, p.b)
@@ -245,7 +267,7 @@ pub fn pixel(
     };
     let upper = mb.min(f64::from(bm[bm.len() - 1])).max(0.0);
     let mass = (upper - ma.max(0.0)).max(0.0);
-    let depth = mass_to_depth(upper, &bounds_z, &dm, 0.0).map_err(|e| format!("{e:?}"))?;
+    let depth = mass_to_depth(upper, bounds_z, dm, 0.0).map_err(|e| format!("{e:?}"))?;
     Ok(Some([stock, mass, depth]))
 }
 
