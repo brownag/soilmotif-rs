@@ -10,6 +10,8 @@ make -C crates/soilmotif-duckdb debug     # or: release
 
 This builds `libsoilmotif_duckdb.so` with `--features extension` and stamps it into `crates/soilmotif-duckdb/build/{debug,release}/soilmotif.duckdb_extension` (platform `linux_amd64`, C API `v1.2.0`). `PYTHON=` selects the interpreter used for stamping. Normal `cargo test` builds do not use the `extension` feature.
 
+The default `simd` feature batches tile math in `read_soilmotif_zarr`. Profiles that cannot use the batch path are evaluated by the scalar scan. To build the scalar-only extension, run `cargo build --locked -p soilmotif-duckdb --no-default-features --features extension` and stamp the resulting library as in the Makefile.
+
 ## Load
 
 The artifact is unsigned, so DuckDB must allow unsigned extensions:

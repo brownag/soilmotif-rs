@@ -8,11 +8,14 @@ rust-version = "1.91"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["simd"]
+simd = ["dep:soilmotif-simd"]
 # Loadable-extension stubs replace libduckdb; keep off for normal workspace builds/tests.
 extension = ["dep:duckdb", "duckdb/loadable-extension", "duckdb/vscalar"]
 
 [dependencies]
 soilmotif-core = { path = "../soilmotif-core" }
+soilmotif-simd = { path = "../soilmotif-simd", optional = true }
 soilmotif-zarr = { path = "../soilmotif-zarr" }
 zarrs = "0.23"
 zarrs_http = "0.3"

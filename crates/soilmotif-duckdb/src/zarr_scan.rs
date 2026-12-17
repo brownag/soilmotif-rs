@@ -12,6 +12,12 @@ use std::sync::Arc;
 use soilmotif_core::integrate::{stock_mass_space, IntegrationError};
 use soilmotif_core::mapping::{depth_to_mass, mass_to_depth};
 use soilmotif_core::QuadCoeffs;
+#[cfg(feature = "simd")]
+use soilmotif_simd::{
+    mapping::{depth_to_mass_batch, mass_to_depth_batch, ProfileSoa},
+    spline::{stock_batch, SplineSoa},
+    MAX_H,
+};
 use soilmotif_zarr::{EncodingKind, PropertyEntry, PropertyTile, SoilmotifReader, SupportTile};
 use zarrs::array::ArrayShardedExt;
 use zarrs::filesystem::FilesystemStore;
@@ -155,29 +161,58 @@ pub fn compute_tile<S: ?Sized + ReadableStorageTraits + 'static>(
     decoded: &DecodedTile,
     out: &mut Vec<Row>,
 ) -> Result<(), BoxErr> {
-    let sup = &decoded.support;
-    let prop = &decoded.property;
     let Some(PropertyEntry::Scalar(spec)) = r.metadata().properties.get(&p.property) else {
         return Err(err("property is not scalar"));
     };
-    let nh = r.n_horizons();
+    compute_rows(
+        p,
+        decoded,
+        &spec.arrays,
+        &r.y()[t.y.start..t.y.start + decoded.support.ny],
+        &r.x()[t.x.start..t.x.start + decoded.support.nx],
+        out,
+    )
+}
+
+fn compute_rows(
+    p: &Params,
+    decoded: &DecodedTile,
+    arrays: &[String],
+    ys: &[f64],
+    xs: &[f64],
+    out: &mut Vec<Row>,
+) -> Result<(), BoxErr> {
+    let sup = &decoded.support;
+    let prop = &decoded.property;
+    let nh = prop.n_horizons;
+    #[cfg(feature = "simd")]
+    let batch = batch_values(p, sup, prop, arrays);
+    let npix = sup.ny * sup.nx;
     let planes: Vec<[&[f32]; 3]> = (0..nh)
         .map(|h| {
-            let g = |i: usize| prop.horizon_slice(&spec.arrays[i], h).unwrap_or(&[]);
+            let g = |i: usize| prop.horizon_slice(&arrays[i], h).unwrap_or(&[]);
             [g(0), g(1), g(2)]
         })
         .collect();
-    let (ny, nx) = (sup.ny, sup.nx);
-    let npix = ny * nx;
     let mut segs = vec![QuadCoeffs::default(); nh];
     let mut bm = vec![0.0f32; nh + 1];
     let mut bz = vec![0.0f32; nh + 1];
     let mut scratch = PixelScratch::new(nh);
     out.clear();
-    for iy in 0..ny {
-        for ix in 0..nx {
-            let q = iy * nx + ix;
-            let (y, x) = (r.y()[t.y.start + iy], r.x()[t.x.start + ix]);
+    for (iy, &y) in ys.iter().enumerate() {
+        for (ix, &x) in xs.iter().enumerate() {
+            let q = iy * sup.nx + ix;
+            #[cfg(feature = "simd")]
+            if let Some(vals) = batch.as_ref().and_then(|batch| batch.value(q)) {
+                out.push(Row {
+                    y,
+                    x,
+                    vals: Some(vals),
+                });
+                continue;
+            }
+            // Resolve exceptional lanes here so core decides NULL versus error
+            // in the same order as the scalar scan, including across pixels.
             let (m_max, z_max) = (sup.m_max[q], sup.z_max[q]);
             let mut vals = None;
             if m_max.is_finite() && z_max.is_finite() {
@@ -201,6 +236,132 @@ pub fn compute_tile<S: ?Sized + ReadableStorageTraits + 'static>(
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "simd")]
+struct BatchValues {
+    nseg: Vec<u32>,
+    stock: Vec<f64>,
+    mass: Vec<f64>,
+    depth: Vec<f64>,
+}
+
+#[cfg(feature = "simd")]
+impl BatchValues {
+    fn value(&self, q: usize) -> Option<[f64; 3]> {
+        (self.nseg[q] != 0).then(|| [self.stock[q], self.mass[q], self.depth[q]])
+    }
+}
+
+#[cfg(feature = "simd")]
+fn batch_values(
+    p: &Params,
+    sup: &SupportTile,
+    prop: &PropertyTile,
+    arrays: &[String],
+) -> Option<BatchValues> {
+    let h = prop.n_horizons;
+    if !(1..=MAX_H).contains(&h) || !p.a.is_finite() || !p.b.is_finite() {
+        return None;
+    }
+    let n = sup.ny.checked_mul(sup.nx)?;
+    if sup.m_max.len() != n || sup.z_max.len() != n {
+        return None;
+    }
+    let hn = h.checked_mul(n)?;
+    let edges_len = hn.checked_add(n)?;
+    let coefficients = |i: usize| prop.arrays.get(&arrays[i]).filter(|a| a.len() == hn);
+    let (c0, c1, c2) = (coefficients(0)?, coefficients(1)?, coefficients(2)?);
+
+    let mut bm = vec![0.0f32; edges_len];
+    let mut bz = vec![0.0f64; edges_len];
+    if let Some(interior) = &sup.boundary_m {
+        bm.get_mut(n..hn)?.copy_from_slice(interior.get(..hn - n)?);
+    }
+    if let Some(interior) = &sup.boundary_z {
+        for (dst, &src) in bz[n..hn].iter_mut().zip(interior.get(..hn - n)?) {
+            *dst = f64::from(src);
+        }
+    }
+    bm[hn..].copy_from_slice(&sup.m_max);
+    for (dst, &src) in bz[hn..].iter_mut().zip(&sup.z_max) {
+        *dst = f64::from(src);
+    }
+
+    let mut dm = vec![0.0; hn];
+    let mut nseg = vec![h as u32; n];
+    // The checks only decide eligibility. In particular, a NaN coefficient
+    // can be valid outside the overlap, so let pixel decide those cases.
+    for j in 0..h {
+        let start = j * n;
+        let end = start + n;
+        for (q, used) in nseg.iter_mut().enumerate() {
+            let k = start + q;
+            let mass = f64::from(bm[end + q]) - f64::from(bm[k]);
+            let bottom = bz[end + q];
+            dm[k] = mass;
+            if !mass.is_finite()
+                || mass < 0.0
+                || !bottom.is_finite()
+                || bottom < bz[k]
+                || (bottom == bz[k] && mass != 0.0)
+                || !c0[k].is_finite()
+                || !c1[k].is_finite()
+                || !c2[k].is_finite()
+            {
+                *used = 0;
+            }
+        }
+    }
+    for (q, &used) in nseg.iter().enumerate() {
+        if used == 0 {
+            for j in 0..h {
+                let k = j * n + q;
+                bm[k + n] = 0.0;
+                bz[k + n] = 0.0;
+                dm[k] = 0.0;
+            }
+        }
+    }
+    let profiles = ProfileSoa {
+        n,
+        h,
+        top: &bz[..hn],
+        bottom: &bz[n..],
+        dm: &dm,
+    };
+    let spline = SplineSoa {
+        n,
+        h,
+        nseg: &nseg,
+        bounds: &bm,
+        c0,
+        c1,
+        c2,
+    };
+    let mut ma = vec![p.a; n];
+    let mut mb = vec![p.b; n];
+    if p.depth {
+        let mut z = vec![p.a; n];
+        depth_to_mass_batch(&profiles, &z, &mut ma).ok()?;
+        z.fill(p.b);
+        depth_to_mass_batch(&profiles, &z, &mut mb).ok()?;
+    }
+    let mut stock = vec![0.0; n];
+    stock_batch(&spline, &ma, &mb, &mut stock).ok()?;
+    for ((a, b), &m_max) in ma.iter_mut().zip(&mut mb).zip(&bm[hn..]) {
+        let upper = b.min(f64::from(m_max)).max(0.0);
+        *a = (upper - a.max(0.0)).max(0.0);
+        *b = upper;
+    }
+    let mut depth = vec![0.0; n];
+    mass_to_depth_batch(&profiles, &mb, 0.0, &mut depth).ok()?;
+    Some(BatchValues {
+        nseg,
+        stock,
+        mass: ma,
+        depth,
+    })
 }
 
 /// Read one tile and compute its rows.
@@ -501,4 +662,234 @@ mod vtab {
 pub fn register(con: &duckdb::Connection) -> Result<(), Box<dyn std::error::Error>> {
     con.register_table_function::<vtab::ReadSoilmotifZarr>("read_soilmotif_zarr")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    struct Pixel<const H: usize> {
+        // Bottom edges only; all profiles start at zero.
+        bm: [f32; H],
+        bz: [f32; H],
+        segs: [QuadCoeffs; H],
+    }
+
+    const COEFFS: QuadCoeffs = QuadCoeffs {
+        c0: 3.125,
+        c1: -0.03125,
+        c2: 0.015625,
+    };
+    const MISSING: QuadCoeffs = QuadCoeffs {
+        c0: f32::NAN,
+        ..COEFFS
+    };
+    const ROCK: Pixel<4> = Pixel {
+        bm: [5.0, 5.0, 13.5, 13.5],
+        bz: [6.5, 8.25, 20.0, 20.0],
+        segs: [COEFFS; 4],
+    };
+
+    fn params(depth: bool, a: f64, b: f64) -> Params {
+        Params {
+            depth,
+            a,
+            b,
+            property: "soc".into(),
+            y_min: 0.0,
+            y_max: 0.0,
+            x_min: 0.0,
+            x_max: 0.0,
+        }
+    }
+
+    fn check<const H: usize>(
+        p: &Params,
+        pixels: &[Pixel<H>],
+        eligible: &[bool],
+    ) -> (Vec<Row>, Option<String>) {
+        let n = pixels.len();
+        let arrays = ["c0", "c1", "c2"].map(String::from);
+        let coefficients: [fn(QuadCoeffs) -> f32; 3] = [|c| c.c0, |c| c.c1, |c| c.c2];
+        let support = SupportTile {
+            ny: 1,
+            nx: n,
+            m_max: pixels.iter().map(|p| p.bm[H - 1]).collect(),
+            z_max: pixels.iter().map(|p| p.bz[H - 1]).collect(),
+            boundary_m: (H > 1).then(|| {
+                (0..H - 1)
+                    .flat_map(|j| pixels.iter().map(move |p| p.bm[j]))
+                    .collect()
+            }),
+            boundary_z: (H > 1).then(|| {
+                (0..H - 1)
+                    .flat_map(|j| pixels.iter().map(move |p| p.bz[j]))
+                    .collect()
+            }),
+        };
+        let property = PropertyTile {
+            ny: 1,
+            nx: n,
+            n_horizons: H,
+            arrays: arrays
+                .iter()
+                .cloned()
+                .zip(coefficients.into_iter().map(|coefficient| {
+                    (0..H)
+                        .flat_map(|j| pixels.iter().map(move |p| coefficient(p.segs[j])))
+                        .collect()
+                }))
+                .collect(),
+        };
+        #[cfg(feature = "simd")]
+        {
+            let batch = batch_values(p, &support, &property, &arrays);
+            if H > MAX_H || !p.a.is_finite() || !p.b.is_finite() {
+                assert!(batch.is_none());
+            } else {
+                let batch = batch.expect("supported tile should batch");
+                for (q, &expected) in eligible.iter().enumerate() {
+                    assert_eq!(batch.value(q).is_some(), expected, "pixel {q}");
+                }
+            }
+        }
+        #[cfg(not(feature = "simd"))]
+        let _ = eligible;
+
+        let xs: Vec<_> = (0..n).map(|q| q as f64 + 0.25).collect();
+        let mut rows = Vec::new();
+        let actual_error = compute_rows(
+            p,
+            &DecodedTile { support, property },
+            &arrays,
+            &[10.5],
+            &xs,
+            &mut rows,
+        )
+        .err()
+        .map(|e| e.to_string());
+
+        let mut scratch = PixelScratch::new(H);
+        let mut expected_count = 0;
+        let mut expected_error = None;
+        for (q, input) in pixels.iter().enumerate() {
+            let bm: Vec<_> = std::iter::once(0.0).chain(input.bm).collect();
+            let bz: Vec<_> = std::iter::once(0.0).chain(input.bz).collect();
+            match pixel(p, &input.segs, &bm, &bz, &mut scratch) {
+                Ok(expected) => {
+                    let row = &rows[q];
+                    assert_eq!((row.y, row.x), (10.5, xs[q]));
+                    assert_eq!(
+                        row.vals.map(|v| v.map(f64::to_bits)),
+                        expected.map(|v| v.map(f64::to_bits)),
+                        "pixel {q}"
+                    );
+                    expected_count += 1;
+                }
+                Err(e) => {
+                    expected_error = Some(format!(
+                        "soilmotif: read_soilmotif_zarr: pixel (y=10.5, x={}): {e}",
+                        xs[q]
+                    ));
+                    break;
+                }
+            }
+        }
+        assert_eq!(rows.len(), expected_count);
+        assert_eq!(actual_error, expected_error);
+        (rows, actual_error)
+    }
+
+    #[test]
+    fn scan_matches_scalar_for_valid_batches() {
+        let mut pixels = [ROCK; 9];
+        pixels[2] = Pixel {
+            bm: [1.0, 33_554_432.0, 33_554_432.0, 33_554_432.0],
+            bz: [3.0, 10.75, 10.75, 10.75],
+            ..ROCK
+        };
+        let cases = [
+            params(true, 0.25, 9.125),
+            params(true, -2.0, 70.0),
+            params(false, 0.0, 5.0),
+            params(false, 0.0, f64::from_bits(5.0f64.to_bits() + 1)),
+            params(false, 5.0, 5.0),
+            params(false, 8.0, 4.0),
+            params(false, -10.0, -2.0),
+            params(false, 50.0, f64::MAX),
+        ];
+        for p in cases {
+            let (_, error) = check(&p, &pixels, &[true; 9]);
+            assert!(error.is_none());
+        }
+        let one = Pixel {
+            bm: [7.0],
+            bz: [11.75],
+            segs: [COEFFS],
+        };
+        check(&params(true, 0.125, 8.5), &[one], &[true]);
+        let large = Pixel {
+            bm: [7.0; 65],
+            bz: [11.75; 65],
+            segs: [COEFFS; 65],
+        };
+        check(&params(false, 0.0, 6.0), &[large], &[]);
+        check(&params(true, f64::INFINITY, 6.0), &[one], &[]);
+        check(&params(false, 0.0, f64::NAN), &[one], &[]);
+    }
+
+    #[test]
+    fn scan_preserves_nodata_and_first_error_order() {
+        let pixels = [
+            ROCK,
+            Pixel {
+                bm: [5.0, 5.0, 13.5, f32::INFINITY],
+                ..ROCK
+            },
+            Pixel {
+                bz: [6.5, f32::NAN, 20.0, 20.0],
+                ..ROCK
+            },
+            Pixel {
+                segs: [COEFFS, MISSING, COEFFS, MISSING],
+                ..ROCK
+            },
+            Pixel {
+                segs: [COEFFS, COEFFS, MISSING, COEFFS],
+                ..ROCK
+            },
+            Pixel {
+                bz: [6.5, 4.0, 20.0, 20.0],
+                segs: [MISSING; 4],
+                ..ROCK
+            },
+            Pixel {
+                bm: [5.0, 4.0, 13.5, 13.5],
+                segs: [MISSING; 4],
+                ..ROCK
+            },
+            Pixel {
+                bz: [0.0, 8.25, 20.0, 20.0],
+                ..ROCK
+            },
+        ];
+        let eligible = [true, false, false, false, false, false, false, false];
+        let (rows, error) = check(&params(false, 0.0, 13.5), &pixels, &eligible);
+        assert_eq!(
+            rows.iter().map(|r| r.vals.is_some()).collect::<Vec<_>>(),
+            [true, false, false, true, false, false]
+        );
+        assert!(error.unwrap().ends_with("x=6.25): InvalidGeometry"));
+        let (rows, error) = check(&params(true, 0.0, 20.0), &pixels, &eligible);
+        assert_eq!(rows.len(), 5);
+        assert!(error.unwrap().ends_with("x=5.25): InvalidGeometry"));
+        let (_, error) = check(&params(false, 0.0, 13.5), &pixels[7..], &[false]);
+        assert!(error.unwrap().ends_with("x=0.25): InvalidMass"));
+        let (rows, _) = check(&params(false, 0.0, 5.0), &pixels[4..5], &[false]);
+        assert!(
+            rows[0].vals.is_some(),
+            "non-finite coefficient is outside the interval"
+        );
+    }
 }

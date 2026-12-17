@@ -2655,6 +2655,7 @@ dependencies = [
  "criterion",
  "duckdb",
  "soilmotif-core",
+ "soilmotif-simd",
  "soilmotif-zarr",
  "zarrs",
  "zarrs_http",
