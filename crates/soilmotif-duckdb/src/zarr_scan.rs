@@ -416,7 +416,7 @@ pub fn pixel(
     let dm = &scratch.dm;
     let bounds_z = &scratch.bounds_z;
     let (ma, mb) = if p.depth {
-        let map = |z| depth_to_mass(z, bounds_z, dm).map_err(|e| format!("{e:?}"));
+        let map = |z| depth_to_mass(z, bounds_z, dm).map_err(|e| e.to_string());
         (map(p.a)?, map(p.b)?)
     } else {
         (p.a, p.b)
@@ -428,7 +428,7 @@ pub fn pixel(
     };
     let upper = mb.min(f64::from(bm[bm.len() - 1])).max(0.0);
     let mass = (upper - ma.max(0.0)).max(0.0);
-    let depth = mass_to_depth(upper, bounds_z, dm, 0.0).map_err(|e| format!("{e:?}"))?;
+    let depth = mass_to_depth(upper, bounds_z, dm, 0.0).map_err(|e| e.to_string())?;
     Ok(Some([stock, mass, depth]))
 }
 
@@ -1065,9 +1065,13 @@ mod tests {
         assert!(error.unwrap().ends_with("x=6.25): InvalidGeometry"));
         let (rows, error) = check(&params(true, 0.0, 20.0), &pixels, &eligible);
         assert_eq!(rows.len(), 5);
-        assert!(error.unwrap().ends_with("x=5.25): InvalidGeometry"));
+        assert!(error.unwrap().ends_with(
+            "x=5.25): invalid horizon geometry, bulk density, or rock-fragment fraction"
+        ));
         let (_, error) = check(&params(false, 0.0, 13.5), &pixels[7..], &[false]);
-        assert!(error.unwrap().ends_with("x=0.25): InvalidMass"));
+        assert!(error.unwrap().ends_with(
+            "x=0.25): mass thickness must be nonnegative and zero for zero-thickness horizons"
+        ));
         let (rows, _) = check(&params(false, 0.0, 5.0), &pixels[4..5], &[false]);
         assert!(
             rows[0].vals.is_some(),

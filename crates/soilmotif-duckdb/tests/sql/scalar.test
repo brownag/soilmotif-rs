@@ -160,21 +160,33 @@ SELECT sm_fit_mass_spline([0,20]::FLOAT[], [20,20]::FLOAT[], [3,4]::FLOAT[], [1,
 
 statement error
 SELECT sm_ilr_forward(0, 0.5, 0.5)
+----
+soilmotif: sm_ilr_forward: composition parts must be strictly positive (row 0)
 
 statement error
 SELECT sm_ilr_forward(-0.1, 0.5, 0.6)
+----
+soilmotif: sm_ilr_forward: composition parts must be strictly positive (row 0)
 
 statement error
-SELECT sm_ilr_forward('NaN'::DOUBLE, 0.5, 0.5)
+SELECT sm_ilr_forward('NaN'::DOUBLE, 0, 0.5)
+----
+soilmotif: sm_ilr_forward: ILR inputs must be finite (row 0)
 
 statement error
 SELECT sm_ilr_forward('Infinity'::DOUBLE, 0.5, 0.5)
+----
+soilmotif: sm_ilr_forward: ILR inputs must be finite (row 0)
 
 statement error
 SELECT sm_ilr_inverse('NaN'::DOUBLE, 0)
+----
+soilmotif: sm_ilr_inverse: ILR inputs must be finite (row 0)
 
 statement error
 SELECT sm_ilr_inverse(0, '-Infinity'::DOUBLE)
+----
+soilmotif: sm_ilr_inverse: ILR inputs must be finite (row 0)
 
 statement error
 SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::FLOAT[],'c1':[-1,0.5,99]::FLOAT[],'c2':[0.1,-0.04,99]::FLOAT[],'bounds_z':[]::DOUBLE[],'dm':[]::DOUBLE[]}, 0, 1, 'bogus')
@@ -190,3 +202,5 @@ SELECT sm_integrate_mass_stock({'bounds_m':[0,5,12,12]::FLOAT[],'c0':[12,8,99]::
 
 statement error
 SELECT sm_ilr_forward(a, 0.5, 0.5) FROM (VALUES (0.2), (0.0)) t(a)
+----
+soilmotif: sm_ilr_forward: composition parts must be strictly positive (row 1)

@@ -168,7 +168,7 @@ mod imp {
                 .map(|i| match (cols[0][i], cols[1][i], cols[2][i]) {
                     (Some(a), Some(b), Some(c)) => ilr_forward([a, b, c])
                         .map(Some)
-                        .map_err(|e| fail("sm_ilr_forward", i, format!("{e:?}"))),
+                        .map_err(|e| fail("sm_ilr_forward", i, e)),
                     _ => Ok(None),
                 })
                 .collect::<Res<Vec<_>>>()?;
@@ -193,7 +193,7 @@ mod imp {
                 .map(|i| match (cols[0][i], cols[1][i]) {
                     (Some(a), Some(b)) => ilr_inverse([a, b])
                         .map(Some)
-                        .map_err(|e| fail("sm_ilr_inverse", i, format!("{e:?}"))),
+                        .map_err(|e| fail("sm_ilr_inverse", i, e)),
                     _ => Ok(None),
                 })
                 .collect::<Res<Vec<_>>>()?;
