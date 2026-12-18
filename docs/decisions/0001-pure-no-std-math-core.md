@@ -1,7 +1,7 @@
 ---
 id: "0001"
 title: "Pure no_std Math Core Isolated from Adapter Crates"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-12
 authors:
   - "Andrew Gene Brown"
@@ -16,7 +16,7 @@ source_context: "SPEC Workspace Topology; EXECUTION_PLAN_1"
 The same math must run inside an R package, DuckDB extensions, storage tooling, and wasm32. Each host brings heavy or conflicting dependencies and its own toolchain constraints.
 
 ## Decision
-All math lives in one `no_std` core crate with minimal dependencies. Host integrations are separate adapter crates that depend on the core; the core never depends on them.
+The scalar numerical reference and host-independent numerical contracts live in one `no_std` core crate with minimal dependencies. Optimized kernels can live in separate crates such as `soilmotif-simd` and are checked against the scalar reference. Adapters depend on the core; the core never depends on adapters or optimized kernels.
 
 ## Consequences
 * Host dependencies never reach the core or other hosts' builds; the core runs without `std`.

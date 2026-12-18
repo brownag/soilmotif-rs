@@ -1,7 +1,7 @@
 ---
 id: "0006"
 title: "Typed Enum Dispatch for Shape Families"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-13
 authors:
   - "Andrew Gene Brown"

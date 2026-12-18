@@ -1,7 +1,7 @@
 ---
 id: "0005"
 title: "Analytical Parameter Gradients, Separate from Depth Derivatives"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-13
 authors:
   - "Andrew Gene Brown"

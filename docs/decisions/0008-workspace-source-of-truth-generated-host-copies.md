@@ -1,7 +1,7 @@
 ---
 id: "0008"
 title: "soilmotif-rs Is the Source of Truth; Host Packages Carry Generated Copies"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-13
 authors:
   - "Andrew Gene Brown"
@@ -16,7 +16,7 @@ source_context: "EXECUTION_PLAN_6"
 Host packages must ship every Rust source they build (CRAN requires an offline, self-contained source package), but the core and its adapters are developed and tested in this workspace. Two editable copies of the same crate would drift.
 
 ## Decision
-The core and its binding crates are developed only in the soilmotif-rs workspace. A host package receives a generated copy of the crates it needs, written by a sync script in this repository, with a standalone workspace manifest, a lockfile pruned from this workspace's lock, and a pin to the source commit. The copy is never edited by hand; changes flow only from soilmotif-rs to the host.
+The core and its binding crates are developed only in the soilmotif-rs workspace. A sync script in this repository generates the host's Rust sources, standalone workspace manifests, and matching lockfiles, with a shared pin to the source commit. The generated copies are never edited by hand; changes flow only from soilmotif-rs to the host.
 
 ## Consequences
 * One place to change and test Rust code; host packages build offline with locked versions.
@@ -24,5 +24,5 @@ The core and its binding crates are developed only in the soilmotif-rs workspace
 * A published upstream could later replace the copy with a git or registry dependency without changing the one-way flow.
 
 ## Notes
-* 2026-12-13: `scripts/sync-r-package.sh <pkg>` writes `<pkg>/src/rust/` (`soilmotif-core`, `soilmotif-r`, generated `Cargo.toml` with the release profile, pruned `Cargo.lock`, `SOURCE_COMMIT`). In {soilmotif}, run `savvy-cli update . src/rust/soilmotif-r` after every sync.
-* 2026-12-13: soilmotif-rs has no remote yet; vendoring third-party crates for CRAN happens in the host package after the last sync.
+* Plan 17: `scripts/sync-r-package.sh <pkg>` generates the Arrow-capable workspace in `<pkg>/src/rust/` (core, R, Arrow, and SIMD) and the default FFI workspace in `<pkg>/src/rust/ffi/` (core and R without Arrow dependencies). Each has its own `Cargo.toml` and `Cargo.lock`; `src/rust/SOURCE_COMMIT` pins both.
+* In {soilmotif}, run `savvy-cli update . src/rust/soilmotif-r` after every sync and vendor third-party crates after the last sync (ADR 0009).
