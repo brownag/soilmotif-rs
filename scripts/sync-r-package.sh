@@ -1,6 +1,6 @@
 #!/bin/sh
 # Usage: scripts/sync-r-package.sh <path-to-soilmotif>
-# Regenerates <pkg>/src/rust/ from crates/soilmotif-core and crates/soilmotif-r.
+# Regenerates <pkg>/src/rust/ with the R backend and its path dependencies.
 set -eu
 
 [ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: $0 <path-to-soilmotif>" >&2; exit 2; }
@@ -19,7 +19,7 @@ out="$pkg/src/rust"
 rm -rf "$out"
 mkdir -p "$out"
 
-for c in soilmotif-core soilmotif-r; do
+for c in soilmotif-core soilmotif-r soilmotif-arrow soilmotif-simd; do
   mkdir "$out/$c"
   cp -R "crates/$c/src" "$out/$c/src"
   # drop dev-dependencies/test/bench tables; make workspace keys literal
@@ -34,7 +34,8 @@ done
 
 cat > "$out/Cargo.toml" <<TOML
 [workspace]
-members = ["soilmotif-core", "soilmotif-r"]
+members = ["soilmotif-core", "soilmotif-r", "soilmotif-arrow", "soilmotif-simd"]
+default-members = ["soilmotif-core", "soilmotif-r"]
 resolver = "2"
 
 [workspace.package]

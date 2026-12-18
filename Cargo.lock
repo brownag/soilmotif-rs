@@ -2681,12 +2681,16 @@ version = "0.1.0"
 dependencies = [
  "argmin",
  "argmin-math",
+ "arrow-array",
+ "arrow-schema",
+ "arrow-select",
  "ndarray 0.16.1",
  "rand 0.9.5",
  "rand_pcg",
  "rayon",
  "savvy",
  "serde_json",
+ "soilmotif-arrow",
  "soilmotif-core",
 ]
 
