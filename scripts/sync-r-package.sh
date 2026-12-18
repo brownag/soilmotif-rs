@@ -36,6 +36,7 @@ cat > "$out/Cargo.toml" <<TOML
 [workspace]
 members = ["soilmotif-core", "soilmotif-r", "soilmotif-arrow", "soilmotif-simd"]
 default-members = ["soilmotif-core", "soilmotif-r"]
+exclude = ["ffi"]
 resolver = "2"
 
 [workspace.package]
@@ -52,4 +53,19 @@ cp Cargo.lock "$out/Cargo.lock"
 # --filter-platform: metadata otherwise downloads crates for every target
 host=$(rustc -vV | sed -n "s/^host: //p")
 ${CARGO:-cargo} metadata --offline --filter-platform "$host" --format-version 1 --manifest-path "$out/Cargo.toml" >/dev/null
+
+# Cargo 1.81 cannot read edition-2024 manifests in a vendored directory source,
+# even for disabled features. Give the default build its own workspace and lock.
+ffi="$out/ffi"
+mkdir "$ffi"
+cp -R "$out/soilmotif-core" "$out/soilmotif-r" "$ffi/"
+sed '/^soilmotif-arrow =/d; /^arrow-[a-z]* =/d; /^arrow =/s/= .*/= []/' \
+  "$out/soilmotif-r/Cargo.toml" > "$ffi/soilmotif-r/Cargo.toml"
+sed '/^members =/s/, "soilmotif-arrow", "soilmotif-simd"//; /^exclude =/d' \
+  "$out/Cargo.toml" > "$ffi/Cargo.toml"
+cp "$out/Cargo.lock" "$ffi/Cargo.lock"
+${CARGO:-cargo} metadata --offline --filter-platform "$host" --format-version 1 --manifest-path "$ffi/Cargo.toml" >/dev/null
+# This target-only dependency otherwise brings in edition-2024 wit-bindgen.
+${CARGO:-cargo} update --offline --manifest-path "$ffi/Cargo.toml" \
+  -p wasip2 --precise '1.0.1+wasi-0.2.4'
 git rev-parse HEAD > "$out/SOURCE_COMMIT"
