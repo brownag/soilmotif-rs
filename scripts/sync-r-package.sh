@@ -26,9 +26,10 @@ for c in soilmotif-core soilmotif-r soilmotif-arrow soilmotif-simd; do
   awk -v ed="$edition" -v rv="$msrv" '
     /^\[/ { skip = ($0 ~ /^\[\[(test|bench|example)\]\]/ || $0 ~ /^\[dev-dependencies\]/) }
     skip { next }
-    /^edition\.workspace *= *true/ { print "edition = \"" ed "\""; next }
-    /^rust-version\.workspace *= *true/ { print "rust-version = \"" rv "\""; next }
-    { print }
+    /^edition\.workspace *= *true/ { $0 = "edition = \"" ed "\"" }
+    /^rust-version\.workspace *= *true/ { $0 = "rust-version = \"" rv "\"" }
+    /^$/ { blank = blank "\n"; next }
+    { printf "%s%s\n", blank, $0; blank = "" }
   ' "crates/$c/Cargo.toml" > "$out/$c/Cargo.toml"
 done
 
