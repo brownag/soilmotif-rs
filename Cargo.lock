@@ -2637,6 +2637,7 @@ dependencies = [
  "serde_json",
  "soilmotif-core",
  "soilmotif-r",
+ "soilmotif-simd",
 ]
 
 [[package]]

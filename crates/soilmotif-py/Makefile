@@ -1,5 +1,6 @@
 # `make test`: build soilmotif-py into an isolated venv and run the smoke test.
 VENV ?= $(or $(TMPDIR),/tmp)/soilmotif-py-venv
+RUSTUP_TOOLCHAIN ?= 1.89.0
 
 .PHONY: test
 test:
@@ -9,5 +10,5 @@ test:
 	if ! uv pip install -q --python "$(VENV)/bin/python" maturin pytest pyarrow; then \
 		echo "SKIP: could not install maturin into $(VENV)"; exit 0; fi; \
 	export VIRTUAL_ENV="$(VENV)" PATH="$(VENV)/bin:$$PATH"; \
-	maturin develop -q; \
+	RUSTUP_TOOLCHAIN="$(RUSTUP_TOOLCHAIN)" maturin develop --locked -q; \
 	python -m pytest tests -q

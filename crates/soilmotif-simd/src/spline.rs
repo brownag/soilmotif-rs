@@ -67,6 +67,24 @@ pub fn eval_batch_with(
     x: &[f64],
     out: &mut [f64],
 ) -> Result<(), SimdError> {
+    eval_batch_impl(level, s, x, out, true)
+}
+
+/// Evaluate with separate multiplies and adds to match core scalar rounding.
+///
+/// Coordinate selection and out-of-domain behavior are the same as
+/// [`eval_batch`].
+pub fn eval_batch_unfused(s: &SplineSoa, x: &[f64], out: &mut [f64]) -> Result<(), SimdError> {
+    eval_batch_impl(level(), s, x, out, false)
+}
+
+fn eval_batch_impl(
+    level: Level,
+    s: &SplineSoa,
+    x: &[f64],
+    out: &mut [f64],
+    fused: bool,
+) -> Result<(), SimdError> {
     s.validate()?;
     if x.len() != s.n || out.len() != s.n {
         return Err(SimdError::LengthMismatch);
@@ -76,10 +94,10 @@ pub fn eval_batch_with(
         return Ok(());
     }
     #[cfg(feature = "simd")]
-    fearless_simd::dispatch!(level, simd => simd_impl::eval_simd(simd, s, x, out));
+    fearless_simd::dispatch!(level, simd => simd_impl::eval_simd(simd, s, x, out, fused));
     #[cfg(not(feature = "simd"))]
     {
-        let _ = level;
+        let _ = (level, fused);
         for p in 0..s.n {
             out[p] = eval_scalar(s, p, x[p]);
         }
@@ -208,9 +226,9 @@ mod simd_impl {
     }
 
     #[inline(always)]
-    pub fn eval_simd<S: Simd>(simd: S, s: &SplineSoa, x: &[f64], out: &mut [f64]) {
+    pub fn eval_simd<S: Simd>(simd: S, s: &SplineSoa, x: &[f64], out: &mut [f64], fused: bool) {
         // Validated by the caller, so the error arm is unreachable.
-        let _ = dispatch_h!(simd, eval_kernel, s, x, out);
+        let _ = dispatch_h!(simd, eval_kernel, s, x, out, fused);
     }
 
     #[inline(always)]
@@ -225,6 +243,7 @@ mod simd_impl {
         s: &SplineSoa,
         x: &[f64],
         out: &mut [f64],
+        fused: bool,
     ) -> Result<(), SimdError> {
         let h = if H == 0 { s.h } else { H };
         let n = s.n;
@@ -248,7 +267,12 @@ mod simd_impl {
                 c2 = hit.select(f32_at(simd, s.c2, j * n, p0, n), c2);
             }
             let o = xv - top;
-            store::<S>(o.mul_add(o.mul_add(c2, c1), c0), out, p0);
+            let value = if fused {
+                o.mul_add(o.mul_add(c2, c1), c0)
+            } else {
+                c0 + o * (c1 + o * c2)
+            };
+            store::<S>(value, out, p0);
             p0 += lanes;
         }
         Ok(())

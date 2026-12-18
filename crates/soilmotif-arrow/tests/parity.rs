@@ -5,8 +5,9 @@ use arrow_schema::{DataType, Field, Schema};
 use serde_json::Value;
 use soilmotif_arrow::{
     eval_to_record_batch, export_record_batch, fit_batch, fit_to_record_batch, horizons_to_csr,
-    import_horizon_batch, stock_to_record_batch,
+    import_horizon_batch, stock_to_record_batch, ArrowAdapterError,
 };
+use soilmotif_core::csr::{self, CsrError};
 use soilmotif_core::SplineFidelity::{MassWeighted, Unweighted};
 use soilmotif_r::mpspline::{eval_csr, fit_csr, stock_csr, Csr};
 
@@ -253,4 +254,96 @@ fn arrow_jacobs2000_single_case_and_mass_stock_parity() {
             r_stock[0].to_bits()
         );
     }
+}
+
+fn mixed_batch(n: usize, gap: bool) -> RecordBatch {
+    let mut ids = Vec::new();
+    let mut columns = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..n {
+        for j in 0..1 + i % 5 {
+            ids.push(format!("p{i:03}"));
+            let top = (j * 12) as f64 + if gap && i == 1 && j == 1 { 2.0 } else { 0.0 };
+            let row = [
+                top,
+                ((j + 1) * 12) as f64,
+                33.7 / (1 + i + j) as f64,
+                1.1 + j as f64 * 0.1,
+                0.07 * j as f64,
+            ];
+            for (col, value) in columns.iter_mut().zip(row) {
+                col.push(value);
+            }
+        }
+    }
+    let fields = ["top", "bottom", "value", "bd", "rf"];
+    let schema = Schema::new(
+        std::iter::once(Field::new("id", DataType::Utf8, false))
+            .chain(fields.map(|name| Field::new(name, DataType::Float64, false)))
+            .collect::<Vec<_>>(),
+    );
+    let mut arrays = vec![Arc::new(StringArray::from(ids)) as arrow_array::ArrayRef];
+    arrays.extend(columns.map(|col| Arc::new(Float64Array::from(col)) as arrow_array::ArrayRef));
+    RecordBatch::try_new(Arc::new(schema), arrays).unwrap()
+}
+
+fn assert_exact(got: &[f64], expected: &[f64]) {
+    assert_eq!(got.len(), expected.len());
+    for (i, (&got, &expected)) in got.iter().zip(expected).enumerate() {
+        if expected.is_nan() {
+            assert!(got.is_nan(), "row {i}: expected NaN, got {got}");
+        } else {
+            assert_eq!(
+                got.to_bits(),
+                expected.to_bits(),
+                "row {i}: {got} vs {expected}"
+            );
+        }
+    }
+}
+
+fn assert_core_error(actual: ArrowAdapterError, expected: CsrError) {
+    match actual {
+        ArrowAdapterError::Core { source, .. } => assert_eq!(source, expected),
+        other => panic!("expected core error, got {other:?}"),
+    }
+}
+
+#[test]
+fn mixed_group_eval_and_stock_match_scalar_exactly() {
+    let depths = [f64::NAN, -0.1, 0.0, 11.0, 12.0, 13.1, 14.0, 24.0, 91.0];
+    for n in [1, 2, 7, 32, 33, 65] {
+        for gap in [false, true] {
+            let batch = mixed_batch(n, gap);
+            let input = horizons_to_csr(&batch, MassWeighted).unwrap();
+            let input_ref = input.as_csr_ref();
+            let lambda = vec![0.12; n];
+            let fit = fit_batch(&input, &lambda, MassWeighted).unwrap();
+            let mut expected = vec![0.0; n * depths.len()];
+            csr::eval_csr(&fit.as_fit_ref(), &depths, 0.7, 11.2, &mut expected).unwrap();
+            let actual = eval_to_record_batch(&fit, &depths, 0.7, 11.2).unwrap();
+            assert_exact(f64_col(&actual, "value"), &expected);
+
+            let mut expected = vec![0.0; n];
+            for (a, b) in [(-10.0, 90.0), (2.3, 19.5), (19.5, 2.3), (f64::NAN, 2.0)] {
+                let actual = stock_to_record_batch(&input, &lambda, a, b);
+                match csr::stock_csr(&input_ref, &lambda, a, b, &mut expected) {
+                    Ok(()) => assert_exact(f64_col(&actual.unwrap(), "stock"), &expected),
+                    Err(expected) => assert_core_error(actual.unwrap_err(), expected),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn eval_preserves_geometry_error_precedence_over_invalid_clamp() {
+    let batch = mixed_batch(2, false);
+    let input = horizons_to_csr(&batch, Unweighted).unwrap();
+    let mut fit = fit_batch(&input, &[0.12], Unweighted).unwrap();
+    let second_bounds = fit.seg_offsets[1] + 1;
+    fit.bounds[second_bounds + 1] = -1.0;
+    let depths = [17.0];
+    let expected = csr::eval_csr(&fit.as_fit_ref(), &depths, 5.0, 0.0, &mut [0.0; 2]).unwrap_err();
+    let actual = eval_to_record_batch(&fit, &depths, 5.0, 0.0).unwrap_err();
+    assert_core_error(actual, expected);
 }

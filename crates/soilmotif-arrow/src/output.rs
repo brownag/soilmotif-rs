@@ -10,6 +10,198 @@ use soilmotif_core::{QuadCoeffs, SplineFidelity};
 use crate::input::{CsrBatch, IdColumn};
 use crate::ArrowAdapterError;
 
+#[cfg(feature = "simd")]
+mod simd {
+    use soilmotif_core::csr::{self, CsrError, CsrRef, FitRef, MAX_H};
+    use soilmotif_core::integrate::IntegrationError;
+    use soilmotif_core::QuadCoeffs;
+    use soilmotif_simd::spline::{self, SplineSoa};
+
+    const CHUNK: usize = 32;
+
+    #[derive(Default)]
+    struct PackedSplines {
+        nseg: Vec<u32>,
+        bounds: Vec<f32>,
+        c0: Vec<f32>,
+        c1: Vec<f32>,
+        c2: Vec<f32>,
+    }
+
+    impl PackedSplines {
+        fn resize(&mut self, n: usize, h: usize) {
+            self.nseg.resize(n, 0);
+            self.bounds.resize((h + 1) * n, 0.0);
+            self.c0.resize(h * n, 0.0);
+            self.c1.resize(h * n, 0.0);
+            self.c2.resize(h * n, 0.0);
+        }
+
+        fn set_profile(&mut self, lane: usize, segments: &[QuadCoeffs], bounds: &[f32]) {
+            let n = self.nseg.len();
+            self.nseg[lane] = segments.len() as u32;
+            let last = bounds[segments.len()];
+            for (j, edge) in bounds
+                .iter()
+                .copied()
+                .chain(std::iter::repeat(last))
+                .take(self.bounds.len() / n)
+                .enumerate()
+            {
+                self.bounds[j * n + lane] = edge;
+            }
+            for (j, coeffs) in segments.iter().enumerate() {
+                let k = j * n + lane;
+                self.c0[k] = coeffs.c0;
+                self.c1[k] = coeffs.c1;
+                self.c2[k] = coeffs.c2;
+            }
+        }
+
+        fn as_soa(&self) -> SplineSoa<'_> {
+            let n = self.nseg.len();
+            SplineSoa {
+                n,
+                h: self.c0.len() / n,
+                nseg: &self.nseg,
+                bounds: &self.bounds,
+                c0: &self.c0,
+                c1: &self.c1,
+                c2: &self.c2,
+            }
+        }
+    }
+
+    fn profile<'a>(fit: &FitRef<'a>, i: usize) -> (&'a [QuadCoeffs], &'a [f32]) {
+        let (a, b) = (fit.seg_offsets[i], fit.seg_offsets[i + 1]);
+        (&fit.segments[a..b], &fit.bounds[a + i..=b + i])
+    }
+
+    pub(super) fn eval(
+        fit: &FitRef<'_>,
+        depths: &[f64],
+        vlow: f64,
+        vhigh: f64,
+        out: &mut [f64],
+    ) -> Result<(), CsrError> {
+        fit.validate()?;
+        let n = fit.n_profiles();
+        let (lo, hi) = (f64::from(vlow as f32), f64::from(vhigh as f32));
+        // Unchecked or oversized public FitBatch inputs go through core so
+        // errors retain their original profile/depth order.
+        if n < 2
+            || !lo.is_finite()
+            || !hi.is_finite()
+            || lo > hi
+            || (0..n).any(|i| {
+                let (segments, bounds) = profile(fit, i);
+                segments.len() > MAX_H
+                    || bounds.iter().any(|b| !b.is_finite())
+                    || bounds.windows(2).any(|w| w[0] >= w[1])
+                    || segments
+                        .iter()
+                        .any(|c| !c.c0.is_finite() || !c.c1.is_finite() || !c.c2.is_finite())
+            })
+        {
+            return csr::eval_csr(fit, depths, vlow, vhigh, out);
+        }
+
+        let mut packed = PackedSplines::default();
+        for start in (0..n).step_by(CHUNK) {
+            let end = start.saturating_add(CHUNK).min(n);
+            let count = end - start;
+            let h = fit.seg_offsets[start..=end]
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .max()
+                .unwrap();
+            packed.resize(count, h);
+            let mut extents = [(0.0, 0.0); CHUNK];
+            for (lane, i) in (start..end).enumerate() {
+                let (segments, bounds) = profile(fit, i);
+                packed.set_profile(lane, segments, bounds);
+                extents[lane] = (f64::from(bounds[0]), f64::from(bounds[segments.len()]));
+            }
+            let soa = packed.as_soa();
+            let mut coordinates = [0.0; CHUNK];
+            let mut values = [0.0; CHUNK];
+            let mut in_domain = [false; CHUNK];
+            for (j, &depth) in depths.iter().enumerate() {
+                for (lane, &(top, bottom)) in extents[..count].iter().enumerate() {
+                    in_domain[lane] = (top..=bottom).contains(&depth);
+                    coordinates[lane] = if in_domain[lane] { depth } else { top };
+                }
+                if spline::eval_batch_unfused(&soa, &coordinates[..count], &mut values[..count])
+                    .is_err()
+                {
+                    return csr::eval_csr(fit, depths, vlow, vhigh, out);
+                }
+                for lane in 0..count {
+                    out[(start + lane) * depths.len() + j] = if in_domain[lane] {
+                        values[lane].clamp(lo, hi)
+                    } else {
+                        f64::NAN
+                    };
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn stock(
+        csr: &CsrRef<'_>,
+        lambda: &[f64],
+        z_top: f64,
+        z_bottom: f64,
+        out: &mut [f64],
+    ) -> Result<(), CsrError> {
+        if out.len() < 2 {
+            return csr::stock_csr(csr, lambda, z_top, z_bottom, out);
+        }
+        let mut packed = PackedSplines::default();
+        let mut mass_top = [0.0; CHUNK];
+        let mut mass_bottom = [0.0; CHUNK];
+        let mut kernel_failed = false;
+        let n = out.len();
+        csr::visit_stock_profiles(csr, lambda, z_top, z_bottom, |i, segments, bounds, a, b| {
+            // The core fitter guarantees finite coefficients and increasing
+            // bounds; the scalar integrator also rejects non-finite queries.
+            if !a.is_finite() || !b.is_finite() {
+                return Err(IntegrationError::NonFiniteInput);
+            }
+            let lane = i % CHUNK;
+            let start = i - lane;
+            let end = start.saturating_add(CHUNK).min(n);
+            let count = end - start;
+            if lane == 0 {
+                let h = csr.group_offsets[start..=end]
+                    .windows(2)
+                    .map(|w| w[1] - w[0])
+                    .max()
+                    .unwrap();
+                packed.resize(count, h);
+            }
+            packed.set_profile(lane, segments, bounds);
+            mass_top[lane] = a;
+            mass_bottom[lane] = b;
+            if i + 1 == end {
+                kernel_failed |= spline::stock_batch(
+                    &packed.as_soa(),
+                    &mass_top[..count],
+                    &mass_bottom[..count],
+                    &mut out[start..end],
+                )
+                .is_err();
+            }
+            Ok(())
+        })?;
+        if kernel_failed {
+            return csr::stock_csr(csr, lambda, z_top, z_bottom, out);
+        }
+        Ok(())
+    }
+}
+
 /// Fitted spline segments and bounds paired with the input profile IDs.
 #[derive(Debug, Clone)]
 pub struct FitBatch<'a> {
@@ -157,7 +349,11 @@ pub fn eval_to_record_batch(
     })?;
 
     let mut values = vec![0.0f64; total];
-    core_csr::eval_csr(&fit.as_fit_ref(), depths, vlow, vhigh, &mut values)
+    #[cfg(feature = "simd")]
+    let eval = simd::eval;
+    #[cfg(not(feature = "simd"))]
+    let eval = core_csr::eval_csr;
+    eval(&fit.as_fit_ref(), depths, vlow, vhigh, &mut values)
         .map_err(|e| ArrowAdapterError::from_csr(e, None, None))?;
 
     let id_col = fit
@@ -193,7 +389,11 @@ pub fn stock_to_record_batch(
     let n = csr.n_profiles();
     let mut stocks = vec![0.0f64; n];
 
-    core_csr::stock_csr(&csr_ref, lambda, z_top, z_bottom, &mut stocks)
+    #[cfg(feature = "simd")]
+    let stock = simd::stock;
+    #[cfg(not(feature = "simd"))]
+    let stock = core_csr::stock_csr;
+    stock(&csr_ref, lambda, z_top, z_bottom, &mut stocks)
         .map_err(|e| ArrowAdapterError::from_csr(e, Some(&csr_ref), Some(lambda)))?;
 
     let id_col = csr
