@@ -86,3 +86,21 @@ Scratch outputs (not committed):
   - `synthetic/empty_equal`: `0` mismatches, `max_rel_stock=0.00e+00`.
   - `synthetic/empty_reversed`: `0` mismatches, `max_rel_stock=0.00e+00`.
 - **Report**: `/tmp/opencode/soilmotif-xql-stock/gpu_parity.json`.
+
+## R9700 Crossover Measurement (2026-12-19)
+
+- **Host & storage**: AMD Ryzen 9 9950X (16 cores / 32 threads), `/dev/nvme1n1p2` ext4 (297G free), `/tmp` tmpfs (54G free).
+- **GPU**: `AMD Radeon AI PRO R9700 (RADV GFX1201)` (`0x7551`), Mesa 25.2.8 (RADV), Vulkan 1.4.318. The integrated GPU (`0x13c0`, `RADV RAPHAEL_MENDOCINO`) was not used for these numbers.
+- **Commands**:
+  - `python3 experiments/xql-stock/baseline.py --out-dir /tmp/opencode/soilmotif-xql-stock` (exit 0)
+  - `python3 experiments/xql-stock/gpu.py --out-dir /tmp/opencode/soilmotif-xql-stock` (exit 0, parity verified)
+  - Repeated 1 first + 5 warm in-process runs of `VulkanStockRunner` against `narrow.npz` and `full.npz` saved to `/tmp/opencode/soilmotif-xql-stock/crossover.json`.
+- **Timings (first-run / warm median, 5 warm repeats; unprivileged host cannot drop OS page cache)**:
+
+| Bbox | Pixels | CPU first (ms) | CPU warm med (ms) | GPU first wall (ms) | GPU warm med wall (ms) | GPU warm med breakdown (read / up / disp / down, ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `narrow` (21x21) | 441 | 5.90 | 4.13 | 3.13 | 0.69 | 0.32 / 0.04 / 0.12 / 0.05 |
+| `full` (80x90) | 7200 | 25.71 | 24.22 | 2.38 | 2.03 | 0.79 / 0.17 / 0.14 / 0.58 |
+
+- **Crossover finding**: No CPU-to-GPU crossover is observed across `441..7200` pixels; the R9700 replay is faster than the DuckDB CPU baseline at both `narrow` and `full` sizes.
+- **Boundary caveat**: `baseline.py` times full DuckDB `read_soilmotif_zarr` over the Zarr v3 store, whereas `gpu.py` reads pre-exported `.npz` files from `/tmp` tmpfs and excludes one-time shader compile / Vulkan device init. Raw data: `/tmp/opencode/soilmotif-xql-stock/crossover.json`.
