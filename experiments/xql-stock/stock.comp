@@ -1,0 +1,156 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+// Fixed-depth SOC stock kernel mirroring soilmotif_simd::{depth_to_mass_batch,
+// stock_batch, mass_to_depth_batch} and soilmotif_duckdb::zarr_scan::batch_values.
+// One invocation per pixel (p = gl_GlobalInvocationID.x).
+// All edge/profile arrays use h-major SoA layout: element (j, p) is at j * n + p.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform Params {
+    uint n;
+    uint h;
+    double z_a;
+    double z_b;
+    double eps;
+} pc;
+
+layout(std430, binding = 0) readonly buffer BoundaryZ { double bz[]; }; // (h+1)*n
+layout(std430, binding = 1) readonly buffer BoundaryM { double bm[]; }; // (h+1)*n
+layout(std430, binding = 2) readonly buffer Coeff0    { double c0[]; }; // h*n
+layout(std430, binding = 3) readonly buffer Coeff1    { double c1[]; }; // h*n
+layout(std430, binding = 4) readonly buffer Coeff2    { double c2[]; }; // h*n
+
+layout(std430, binding = 5) writeonly buffer OutStock { double out_stock[]; }; // n
+layout(std430, binding = 6) writeonly buffer OutMass  { double out_mass[];  }; // n
+layout(std430, binding = 7) writeonly buffer OutDepth { double out_depth[]; }; // n
+
+const double STOCK_SCALE = 0.1;
+
+bool is_finite_d(double v) {
+    return !isnan(v) && !isinf(v);
+}
+
+double make_nan() {
+    return packDouble2x32(uvec2(0u, 0x7ff80000u));
+}
+
+double clamp_d(double x, double lo, double hi) {
+    double r = (x < lo) ? lo : x;
+    return (r > hi) ? hi : r;
+}
+
+double depth_to_mass_px(uint p, uint n, uint h, double z) {
+    if (h == 0u) return 0.0;
+    double depth_max = bz[h * n + p];
+    double q = clamp_d(z, 0.0, depth_max);
+    double mass = 0.0;
+    for (uint j = 0u; j < h; ++j) {
+        double top = bz[j * n + p];
+        double bot = bz[(j + 1u) * n + p];
+        double t = bot - top;
+        double dm = bm[(j + 1u) * n + p] - bm[j * n + p];
+        bool pos = (t > 0.0);
+        double safe = pos ? t : 1.0;
+        double f = clamp_d((q - top) / safe, 0.0, 1.0);
+        mass += (pos ? f : 0.0) * dm;
+    }
+    return isnan(z) ? z : mass;
+}
+
+double mass_to_depth_px(uint p, uint n, uint h, double m, double eps) {
+    if (h == 0u) return 0.0;
+    double total = 0.0;
+    for (uint j = 0u; j < h; ++j) {
+        total += bm[(j + 1u) * n + p] - bm[j * n + p];
+    }
+    double q = clamp_d(m, 0.0, total);
+    double top_mass = 0.0;
+    double depth = 0.0;
+    for (uint j = 0u; j < h; ++j) {
+        double top = bz[j * n + p];
+        double bot = bz[(j + 1u) * n + p];
+        double dm = bm[(j + 1u) * n + p] - bm[j * n + p];
+        bool pos = (dm > eps);
+        double safe = pos ? dm : 1.0;
+        double f = clamp_d((q - top_mass) / safe, 0.0, 1.0);
+        if (!pos) {
+            f = (q > top_mass) ? 1.0 : 0.0;
+        }
+        depth += (bot - top) * f;
+        top_mass += dm;
+    }
+    return isnan(m) ? m : depth;
+}
+
+void main() {
+    uint p = gl_GlobalInvocationID.x;
+    uint n = pc.n;
+    uint h = pc.h;
+    if (p >= n) return;
+
+    if (!is_finite_d(pc.z_a) || !is_finite_d(pc.z_b) || h == 0u) {
+        double nan_v = make_nan();
+        out_stock[p] = nan_v;
+        out_mass[p]  = nan_v;
+        out_depth[p] = nan_v;
+        return;
+    }
+
+    // Validate profile edges and coefficients (matches batch_values eligibility).
+    bool valid = is_finite_d(bz[p]) && is_finite_d(bm[p]);
+    for (uint j = 0u; j < h && valid; ++j) {
+        uint k = j * n + p;
+        double z0 = bz[k];
+        double z1 = bz[(j + 1u) * n + p];
+        double m0 = bm[k];
+        double m1 = bm[(j + 1u) * n + p];
+        double dm = m1 - m0;
+        if (!is_finite_d(dm) || dm < 0.0 ||
+            !is_finite_d(z1) || z1 < z0 ||
+            (z1 == z0 && dm != 0.0) ||
+            !is_finite_d(c0[k]) || !is_finite_d(c1[k]) || !is_finite_d(c2[k])) {
+            valid = false;
+        }
+    }
+
+    if (!valid) {
+        double nan_v = make_nan();
+        out_stock[p] = nan_v;
+        out_mass[p]  = nan_v;
+        out_depth[p] = nan_v;
+        return;
+    }
+
+    double m_a = depth_to_mass_px(p, n, h, pc.z_a);
+    double m_b = depth_to_mass_px(p, n, h, pc.z_b);
+
+    double total = 0.0;
+    for (uint j = 0u; j < h; ++j) {
+        uint k = j * n + p;
+        double top = bm[k];
+        double bot = bm[(j + 1u) * n + p];
+        double start = (m_a > top) ? m_a : top;
+        double end   = (m_b < bot) ? m_b : bot;
+        if (end > start) {
+            double k0 = c0[k];
+            double k1 = c1[k];
+            double k2 = c2[k];
+            double lower = start - top;
+            double width = end - start;
+            double at_lower = (k2 * lower + k1) * lower + k0;
+            double slope = k1 + 2.0 * k2 * lower;
+            total += width * (at_lower + width * (slope * 0.5 + width * k2 / 3.0));
+        }
+    }
+
+    double m_max = bm[h * n + p];
+    double upper = clamp_d(m_b, 0.0, m_max);
+    double mass = max(0.0, upper - max(0.0, m_a));
+    double depth = mass_to_depth_px(p, n, h, upper, pc.eps);
+
+    out_stock[p] = STOCK_SCALE * total;
+    out_mass[p]  = mass;
+    out_depth[p] = depth;
+}

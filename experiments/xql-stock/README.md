@@ -60,3 +60,29 @@ Scratch outputs (not committed):
   - `narrow` (`44.80..45.00, -120.00..-119.80`): `21x21`, `441` rows, `1` NaN, `0` mismatches, first-run `6.49 ms`, warm median `3.84 ms` (min `3.76 ms`, max `4.50 ms`).
   - `full` (`44.21..45.00, -120.00..-119.11`): `80x90`, `7200` rows, `2` NaN, `0` mismatches, first-run `26.00 ms`, warm median `25.92 ms` (min `24.65 ms`, max `32.47 ms`).
 - **Cache note**: OS page cache cannot be dropped unprivileged; `first_run_s` reflects the initial DuckDB execution in-process rather than a guaranteed cold-disk read.
+
+## Vulkan Compute Harness and Parity (`gpu.py`)
+
+- **Shader**: `experiments/xql-stock/stock.comp` (GLSL 450, `GL_ARB_gpu_shader_fp64`, `local_size_x = 64`). Implements `depth_to_mass`, `stock_mass_space`, and `mass_to_depth` in one compute dispatch per batch, matching `soilmotif_simd` and `soilmotif_duckdb::zarr_scan::batch_values`.
+- **Runner**: `experiments/xql-stock/gpu.py` uses `ctypes` against system `libvulkan.so.1` (no extra GPU Python package). By default it selects the first discrete GPU with `shaderFloat64`; use `--device-index` or `--device-match` to override.
+- **Pinned dependencies**: `experiments/xql-stock/requirements.txt` (`numpy==2.5.3`).
+- **Loader/driver & compiler checks**:
+  - `python3 experiments/xql-stock/gpu.py --help` (no GPU required)
+  - `glslc --target-env=vulkan1.3 -O experiments/xql-stock/stock.comp -o /tmp/opencode/soilmotif-xql-stock/stock.spv` (fallback: `glslangValidator -V --target-env vulkan1.3`)
+  - `vulkaninfo --summary` (confirm `libvulkan.so.1` and a `shaderFloat64`-capable device)
+- **Transferable source/fixture recipe**:
+  1. Generate `narrow.npz` and `full.npz` with `python3 experiments/xql-stock/baseline.py --out-dir /tmp/opencode/soilmotif-xql-stock`.
+  2. Run `python3 experiments/xql-stock/gpu.py --out-dir /tmp/opencode/soilmotif-xql-stock`.
+  3. All scratch files, compiled `.spv`, and `gpu_parity.json` stay under `/tmp/opencode/soilmotif-xql-stock/`.
+
+### R9700 Parity Run (2026-12-19)
+
+- **Device**: `AMD Radeon AI PRO R9700 (RADV GFX1201)` (`0x7551`), Mesa 25.2.8 (RADV).
+- **Command**: `python3 experiments/xql-stock/gpu.py --out-dir /tmp/opencode/soilmotif-xql-stock` (exit 0).
+- **Results** (tolerance `1e-9 * max(1.0, |b|)` + exact `NaN`, coordinate order, and `nodata_mask` equality):
+  - `narrow` (`n=441`): `0` mismatches, `max_rel_stock=3.03e-16`, `read=2.07 ms`, `up=0.06 ms`, `disp=1.04 ms`, `down=0.06 ms`.
+  - `full` (`n=7200`): `0` mismatches, `max_rel_stock=4.66e-16`, `read=0.88 ms`, `up=0.16 ms`, `disp=0.13 ms`, `down=0.52 ms`.
+  - `synthetic/shallow_and_edge`: `0` mismatches, `max_rel_stock=0.00e+00`.
+  - `synthetic/empty_equal`: `0` mismatches, `max_rel_stock=0.00e+00`.
+  - `synthetic/empty_reversed`: `0` mismatches, `max_rel_stock=0.00e+00`.
+- **Report**: `/tmp/opencode/soilmotif-xql-stock/gpu_parity.json`.
