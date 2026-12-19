@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 soilmotif-arrow = { path = "../soilmotif-arrow" }
 soilmotif-core = { path = "../soilmotif-core" }
-pyo3 = { version = "0.28", features = ["extension-module"] }
+pyo3 = { version = "0.29", features = ["extension-module"] }
 arrow-array = { version = "60", default-features = false, features = ["ffi"] }
 arrow-data = { version = "60", default-features = false, features = ["ffi"] }
 arrow-schema = { version = "60", default-features = false, features = ["ffi"] }
