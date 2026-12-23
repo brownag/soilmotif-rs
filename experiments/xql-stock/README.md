@@ -104,3 +104,44 @@ Scratch outputs (not committed):
 
 - **Crossover finding**: No CPU-to-GPU crossover is observed across `441..7200` pixels; the R9700 replay is faster than the DuckDB CPU baseline at both `narrow` and `full` sizes.
 - **Boundary caveat**: `baseline.py` times full DuckDB `read_soilmotif_zarr` over the Zarr v3 store, whereas `gpu.py` reads pre-exported `.npz` files from `/tmp` tmpfs and excludes one-time shader compile / Vulkan device init. Raw data: `/tmp/opencode/soilmotif-xql-stock/crossover.json`.
+
+## Large-Scale Sweep & NVMe Zarr v3 Scan (`sweep.py` + `cpu-bench`, 2026-12-19)
+
+To test true apples-to-apples compute + transfer crossover up to 16.7M pixels and end-to-end NVMe Zarr v3 scan latency, `experiments/xql-stock/sweep.py` pairs a standalone `--release` Rust benchmark (`experiments/xql-stock/cpu-bench/`, using `soilmotif-simd` + `soilmotif-zarr` + `soilmotif-duckdb`) with `VulkanStockRunner` on the R9700 (`0x7551`).
+
+### Replay Commands
+
+```sh
+CARGO_TARGET_DIR=/tmp/opencode/soilmotif-xql-stock/cpu-bench-target \
+  cargo build --release --manifest-path experiments/xql-stock/cpu-bench/Cargo.toml
+python3 experiments/xql-stock/sweep.py
+```
+
+Raw output: `/tmp/opencode/soilmotif-xql-stock/large_sweep.json`. NVMe fixture: `/var/tmp/soilmotif-xql-stock/nvme_1024x1024.zarr` (`593 KB` on `/dev/nvme1n1p2` ext4, 256 tiles).
+
+### Apples-to-Apples Compute + Transfer Sweep (5 warm repeats, median ms, `h=4`, `f64`)
+
+| Pixels | CPU SIMD 1T (ms) | CPU SIMD 16T (ms) | R9700 disp (ms) | R9700 up+disp+down (ms) | Speedup vs 1T (total) | Speedup vs 16T (total) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 441 | 0.006 | 0.162 | 0.167 | 0.244 | 0.03x | 0.66x |
+| 7,200 | 0.078 | 0.159 | 0.119 | 0.706 | 0.11x | 0.22x |
+| 65,536 | 0.849 | 0.250 | 0.784 | 6.977 | 0.12x | 0.04x |
+| 262,144 | 4.514 | 1.133 | 4.023 | 27.954 | 0.16x | 0.04x |
+| 1,048,576 | 18.721 | 10.930 | 13.184 | 114.070 | 0.16x | 0.10x |
+| 4,194,304 | 80.324 | 52.489 | 48.870 | 533.980 | 0.15x | 0.10x |
+| 16,777,216 | 302.544 | 202.096 | 191.454 | 2082.937 | 0.15x | 0.10x |
+
+### End-to-End NVMe Zarr v3 Sharded Scan (`1024x1024` = 1,048,576 pixels, 5 warm repeats)
+
+| Stage / Path | Warm Median (ms) | First Run (ms) | Notes |
+| --- | ---: | ---: | --- |
+| Rust `Source::decode_tile` (`--release`) | 56.23 | 60.35 | NVMe Zarr v3 sharded `f16` + zstd decode (256 tiles) |
+| Rust `Source::compute_tile` (`--release`) | 36.23 | — | `soilmotif-simd` + `Row` materialization |
+| Rust `Source::read_tile` (`--release`, full) | 94.46 | — | End-to-end Rust decode + compute |
+| DuckDB `read_soilmotif_zarr` (`debug` ext) | 2174.76 | 2160.12 | Debug extension build + SQL aggregate (`avg_stock=63.2109`) |
+
+### Key Takeaways
+
+1. **Compute-only parity/crossover**: R9700 `fp64` dispatch (`13.2 ms` at 1M, `48.9 ms` at 4M, `191.5 ms` at 16.7M) is ~1.5–1.6× faster than single-threaded `soilmotif-simd` and slightly faster than 16-threaded `soilmotif-simd` at `>= 4M` pixels (`48.9` vs `52.5 ms`, `191.5` vs `202.1 ms`).
+2. **Transfer-bound end-to-end**: With `HOST_VISIBLE | HOST_COHERENT` buffers, device-to-host readback (`81.7 ms` at 1M, `1628.7 ms` at 16.7M) is ~78% of total GPU time, making total GPU time ~6–10× slower than CPU SIMD. Even with staged DMA, fixed-depth stock integration has low arithmetic intensity per byte, so single-query PCIe offload does not beat a 16-core AVX-512 CPU.
+3. **Storage decode dominates**: On a 1M-pixel sharded NVMe store, Zarr v3 decode (`56.2 ms`) already takes 60% of total Rust scan time (`94.5 ms`). GPU acceleration is only compelling when data stays resident on-GPU across multi-query/fitting/uncertainty workloads (e.g., G42) or when decode itself is parallelized/offloaded.
