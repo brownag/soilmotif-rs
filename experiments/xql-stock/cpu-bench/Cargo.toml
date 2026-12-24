@@ -1,0 +1,13 @@
+[package]
+name = "xql-stock-cpu-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+soilmotif-simd = { path = "../../../crates/soilmotif-simd" }
+soilmotif-zarr = { path = "../../../crates/soilmotif-zarr" }
+soilmotif-duckdb = { path = "../../../crates/soilmotif-duckdb" }
+zarrs_filesystem = "0.3"
