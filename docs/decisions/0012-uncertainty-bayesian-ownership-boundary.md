@@ -31,7 +31,7 @@ An audit of `{soilmotif}` (`feat/rust-core` `3811adc`) and `crates/soilmotif-r/s
    * **Keep in Adapter Rust (`soilmotif-r`):** All RNG-driven bootstrap resampling (`rand`, `rand_pcg`), `rayon`-parallel resampling/jackknife loops, `argmin`-coupled optimization and finite-difference Hessian inversion (`compute_hessian_standard_errors`, `optimize_with_uncertainty`, `sieve_bootstrap`, `parametric_bootstrap`, `block_bootstrap`) live in plain Rust modules (`uncertainty.rs`, `optimizer.rs`) so they remain testable via `cargo test` without an R runtime (ADR 0007). Savvy wrappers (`ffi.rs`) remain thin feature-gated boundary converters.
    * **Keep in Core (`soilmotif-core`):** Pure `#![no_std]`, allocation-free scalar `f64` math kernels (`shape::eval_shape`, `shape::shape_param_gradient`, `motif::*`, `spline::*`, `integrate::*`, `csr::*`) that adapters and `G42` evaluate per parameter draw (ADRs 0001–0003). No RNG, `rayon`, heap allocation, Hessian matrix inversion, or bootstrap loops enter `soilmotif-core`.
 2. **Bounded cleanup:** Fix the concrete legacy quirks inventoried below in `uncertainty.rs`/`ffi.rs` (Task 20.2.1) and the scoped R wrapper bugs in `R/uncertainty.R`/`R/fit-rust-wrappers.R` (Task 20.4.1), while keeping general optimizer rewrites and unrelated R refactors out of scope.
-3. **Canonical `G42` draw contract:** Standardize parameter-draw exchange and golden verification on the `f64` schema defined below, backed by a deterministic golden fixture (`tests/golden/uncertainty_draws.json`) and Rust contract test in Task 20.3.1.
+3. **Canonical `G42` draw contract:** Standardize parameter-draw exchange and golden verification on the `f64` schema defined below, backed by the deterministic golden fixture ([`tests/golden/uncertainty_draws.json`](../../tests/golden/uncertainty_draws.json)) and Rust contract test ([`crates/soilmotif-r/tests/uncertainty_contract.rs`](../../crates/soilmotif-r/tests/uncertainty_contract.rs)).
 
 ### Routine-by-Routine Ownership Matrix
 
@@ -84,7 +84,7 @@ Downstream `G42` stock-quantile experiments consume parameter draws produced by 
 | `schema_version` | `string` (`"soilmotif.draws.v1"`) | Contract version identifier. |
 | `draw_index` | `u32[]` (length `n_draws`) | 0-based draw index `0..n_draws` matching bootstrap iteration order (invalid draws keep their index and are flagged in `valid_mask`). |
 | `param_names` | `string[]` (length `n_params`) | Ordered parameter names matching `soilmotif_core::shape::ShapeKind` layout (see table below). |
-| `param_values` | `f64[][]` or flat row-major `f64[n_draws * n_params]` | Row-major `[n_draws][n_params]` parameter values in `f64`; invalid draws store `NaN` or sentinel values masked by `valid_mask`. |
+| `param_values` | flat row-major `f64[n_draws * n_params]` (or `f64[][]`) | Row-major `[n_draws][n_params]` parameter values in `f64` (the canonical fixture uses a flat array indexed by `draw_index * n_params + param_idx`); invalid draws store `NaN` or sentinel values masked by `valid_mask`. |
 | `shape_family` | `string` | Canonical shape name mapped to `soilmotif_core::shape::ShapeKind` (`"uniform"`, `"gradational"`, `"exponential"`, `"sigmoid"` / `"wetting_front"`, `"abrupt"`, `"peak"`, `"minimax"`, `"monotone_cubic_spline"`, `"restricted_cubic_spline"`). |
 | `ascending` | `bool` | Depth-direction flag passed directly to `soilmotif_core::shape::eval_shape` / `soilmotif_r::shape_functions::eval_shape`. |
 | `obs_min`, `obs_max` | `f64`, `f64` | Linear proportional scaling bounds (`scale_method = "proportional"`). Normalized shape output `f` in `[0, 1]` maps to `obs_min + f * (obs_max - obs_min)`; when `obs_max - obs_min < 1e-10`, all depths take constant `obs_min`. |
@@ -98,7 +98,8 @@ Downstream `G42` stock-quantile experiments consume parameter draws produced by 
 | `seed` | `u64` or `null` | Base PRNG seed (`Pcg64`, iteration `i` seeded via `seed + i`). |
 | `method` | `string` (`"parametric"`, `"sieve"`, `"block"`) | Bootstrap generator method. |
 | `valid_mask` | `bool[]` (length `n_draws`) | `true` iff the draw converged with all finite `f64` parameters; `G42` quantile reductions exclude `false` entries. |
-| `atol`, `rtol` | `f64`, `f64` (`1e-12`, `1e-12`) | Deterministic CPU `f64` replay tolerance per ADR 0002 for `param_values` and `soilmotif-core` shape/stock evaluations under fixed `seed` (Task 20.3.1 golden fixture `tests/golden/uncertainty_draws.json`). |
+| `atol`, `rtol` | `f64`, `f64` (`1e-12`, `1e-12`) | Deterministic CPU `f64` replay and `soilmotif-core` evaluation parity tolerance per ADR 0002 under fixed `seed`, verified against [`tests/golden/uncertainty_draws.json`](../../tests/golden/uncertainty_draws.json) in [`crates/soilmotif-r/tests/uncertainty_contract.rs`](../../crates/soilmotif-r/tests/uncertainty_contract.rs). |
+| `inputs` | `object` (optional fixture replay metadata) | Self-contained bootstrap inputs (`observed`, `initial_params`, `objective`, `optimizer`, `fallback_strategy`, `max_retries`, `n_bootstrap`) for deterministic golden replay tests; `G42` consumers ignore if absent. |
 
 Canonical `param_names` by `ShapeKind` (`crates/soilmotif-core/src/shape.rs:41-51`):
 
@@ -121,4 +122,4 @@ Canonical `param_names` by `ShapeKind` (`crates/soilmotif-core/src/shape.rs:41-5
 ## Notes
 
 * 2026-12-27: Drafted in Plan 20 Task 20.1.1 from direct inspection of `crates/soilmotif-r/src/{uncertainty,optimizer,ffi}.rs`, `crates/soilmotif-core/src/shape.rs`, and `{soilmotif}` (`3811adc`) `R/{bayesian,uncertainty,fit,fit-rust-wrappers,000-wrappers,broom-methods,plot,ggplot-helpers,util}.R`.
-* 2026-12-27: Deterministic golden draw fixture (`tests/golden/uncertainty_draws.json`) and Rust contract test (`crates/soilmotif-r/tests/uncertainty_contract.rs`) follow in Task 20.3.1.
+* 2026-12-27: Added deterministic golden draw fixture ([`tests/golden/uncertainty_draws.json`](../../tests/golden/uncertainty_draws.json), 8-draw fixed-seed `wetting_front` parametric bootstrap) and Rust contract test ([`crates/soilmotif-r/tests/uncertainty_contract.rs`](../../crates/soilmotif-r/tests/uncertainty_contract.rs)) verifying `soilmotif.draws.v1` schema fields, `soilmotif-r` sequential/parallel replay, and `soilmotif-core` quantile evaluation at `atol = 1e-12`, `rtol = 1e-12` in Task 20.3.1.
