@@ -97,8 +97,8 @@ PHOENIX, driver `104865800`, Vulkan API 1.4.318). Code at commit `a762ecf`, clea
 Thread counts `1, 8, 16` (8 physical cores, 16 logical). One first run and 5 warm repeats for CPU
 and GPU; each GPU first run is checked before timing. Median in ms; the CPU column is the fastest
 warm median over thread counts, with the thread count in parentheses. All 12 points measured; `f64` mismatches 0 on the first 4,096 pixels of every point, and every 4,096-pixel block of
-every point is bitwise equal to the first block. Sweep wall time 182 s. Raw JSON (not committed):
-`/tmp/opencode/soilmotif-uncertainty-quantiles/s-21.3.1/sweep-780m.json`.
+every point is bitwise equal to the first block. Sweep wall time 182 s. Raw JSON:
+`planning/data/21-sweep-780m.json`.
 
 | N | pixels | CPU query ms (threads) | f64 upload ms | f64 dispatch ms | f64 readback ms | f64 resident ms | f64 round trip ms | f64 break-even | f32 resident ms | f32 max abs err |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
