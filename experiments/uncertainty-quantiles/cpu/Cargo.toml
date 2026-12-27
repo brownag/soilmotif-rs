@@ -1,0 +1,11 @@
+[package]
+name = "uncertainty-quantiles-cpu"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+soilmotif-core = { path = "../../../crates/soilmotif-core" }
+serde_json = "=1.0.140"
