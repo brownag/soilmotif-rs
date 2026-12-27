@@ -1,8 +1,9 @@
 # Uncertainty-map stock quantiles (Plan 21, G42)
 
 Per-pixel depth-integrated stock quantiles (`p10`, `p50`, `p90`) from `soilmotif.draws.v1`
-parameter draws, `wetting_front` shape only. This directory holds the case generator and the
-CPU `f64` oracle. The GPU path and the sweep are later tasks.
+parameter draws, `wetting_front` shape only. This directory holds the case generator, the CPU
+`f64` oracle and SIMD baseline, the Vulkan `f64` kernel (authoritative) with an `f32` variant
+(reported only), and the sweep driver. The 780M sweep is below; the R9700 sweep is a replay (end).
 
 ## Input contract
 
@@ -72,3 +73,113 @@ cargo fmt --manifest-path experiments/uncertainty-quantiles/cpu/Cargo.toml -- --
 ```
 
 `CASES` and `CARGO_TARGET_DIR` should point under `/tmp/opencode/soilmotif-uncertainty-quantiles/`.
+
+## Vulkan kernel and timers
+
+- `uncertainty.comp`: one workgroup per pixel, draws staged in shared memory and bitonic-sorted.
+  Built as `f64` (default, authoritative) or with `-DUSE_F32`. Literals are object macros, so the
+  `f64` SPIR-V is byte-identical with the build before the `f32` variant was added.
+- `gpu.py --precision f64|f32`: `f64` is gated at the declared tolerance; `f32` is reported as
+  error against the oracle and never gated. Draws are resident in `DEVICE_LOCAL` buffers; readback
+  staging is `HOST_CACHED`.
+- Timers. `upload_s` covers command recording, staging map and memcpy, buffer copies and the fence
+  wait. Buffer allocation, fence creation and the `f32` narrowing of inputs are outside it.
+  `dispatch_s` covers command recording, submit and wait. `readback_s` covers the copy, its wait,
+  an invalidate where needed, and the host copy; for `f32` the widening into the `f64` host array
+  is inside it.
+- Resident query = dispatch + readback of one repeat. Round trip = median upload + median resident query.
+- Shared memory is 4,100 B (`f64`) and 2,052 B (`f32`), under the 16,384 B Vulkan minimum.
+
+## 780M sweep
+
+Host `thinkpad-P14S`: Ryzen 7 PRO 8840HS (AVX-512, SIMD level `Avx512`), Radeon 780M (RADV
+PHOENIX, driver `104865800`, Vulkan API 1.4.318). Code at commit `a762ecf`, clean tree.
+Thread counts `1, 8, 16` (8 physical cores, 16 logical). One first run and 5 warm repeats for CPU
+and GPU; each GPU first run is checked before timing. Median in ms; the CPU column is the fastest
+warm median over thread counts, with the thread count in parentheses. All 12 points measured, none
+skipped; `f64` mismatches 0 on the first 4,096 pixels of every point, and every 4,096-pixel block of
+every point is bitwise equal to the first block. Sweep wall time 182 s. Raw JSON (not committed):
+`/tmp/opencode/soilmotif-uncertainty-quantiles/s-21.3.1/sweep-780m.json`.
+
+| N | pixels | CPU query ms (threads) | f64 upload ms | f64 dispatch ms | f64 readback ms | f64 resident ms | f64 round trip ms | f64 break-even | f32 resident ms | f32 max abs err |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 4,096 | 0.428 (8) | 0.535 | 1.062 | 0.092 | 1.154 | 1.689 | null | 0.304 | 1.423e-05 |
+| 32 | 65,536 | 4.251 (16) | 8.544 | 13.814 | 0.683 | 14.517 | 23.060 | null | 2.577 | 1.423e-05 |
+| 32 | 262,144 | 16.570 (16) | 33.666 | 23.984 | 1.286 | 25.269 | 58.936 | null | 10.169 | 1.423e-05 |
+| 32 | 1,048,576 | 64.566 (16) | 134.159 | 81.236 | 4.054 | 85.264 | 219.423 | null | 24.661 | 1.423e-05 |
+| 128 | 4,096 | 1.206 (8) | 2.257 | 3.310 | 0.097 | 3.404 | 5.661 | null | 0.602 | 1.643e-05 |
+| 128 | 65,536 | 13.406 (16) | 37.493 | 21.488 | 0.605 | 22.077 | 59.570 | null | 5.539 | 1.643e-05 |
+| 128 | 262,144 | 54.126 (16) | 147.250 | 60.029 | 1.299 | 61.410 | 208.660 | null | 14.957 | 1.643e-05 |
+| 128 | 1,048,576 | 214.056 (16) | 557.617 | 248.821 | 3.734 | 252.587 | 810.204 | null | 36.338 | 1.643e-05 |
+| 512 | 4,096 | 3.326 (16) | 8.079 | 12.063 | 0.478 | 12.575 | 20.655 | null | 2.099 | 1.616e-05 |
+| 512 | 65,536 | 54.878 (8) | 131.903 | 60.904 | 0.553 | 61.405 | 193.308 | null | 17.691 | 1.616e-05 |
+| 512 | 262,144 | 189.757 (16) | 515.948 | 243.616 | 1.208 | 244.824 | 760.772 | null | 45.518 | 1.616e-05 |
+| 512 | 1,048,576 | 758.929 (16) | 2090.623 | 993.739 | 4.917 | 998.656 | 3089.279 | null | 176.788 | 1.616e-05 |
+
+Upload and readback on the 780M share system memory, so they say nothing about PCIe. These
+numbers are not a verdict.
+
+## f32 error
+
+Across the 12 points (first 4,096 pixels against the oracle), maximum absolute error is
+1.643e-05 and maximum relative error is 3.550e-07. NaN-pattern mismatches: 0. Per validation
+case (780M): golden 5.24e-6 abs / 1.48e-7 rel; edge 3.66e-6 / 1.14e-7; edge_ascending 5.65e-6 /
+1.43e-7; base 1.62e-5 / 2.93e-7.
+
+## G41 rule and outcome
+
+Fixed before measuring. Compare R9700 `f64` with the fastest CPU thread count on the same host.
+GO if some measured row with `N >= 128` and `pixels >= 262144` has a resident query at least 2x
+faster than the CPU query (`cpu / resident >= 2`) and break-even `ceil(upload / (cpu - resident))`
+is at most 10. NO-GO if such rows were measured and none passes. UNDETERMINED if no row is measured
+in that scope; nothing is decided then. `f32` is never used. The verdict line is printed only when
+the device name contains `R9700`; otherwise the line reads "not a verdict".
+
+780M outcome: NO-GO rule result, printed as "not a verdict" (device is not R9700). Deciding rows
+are the four in-scope rows; the CPU/resident speed ratios are N=128, 262,144 px: 0.88, N=128, 1,048,576 px: 0.85, N=512, 262,144 px: 0.78, N=512, 1,048,576 px: 0.76. None reaches 2x.
+No row reaches break-even, because no row is faster than the CPU.
+
+## Replay on the R9700 host
+
+Precondition: the branch is on the host (for example from a `git bundle`). Record host, driver
+and toolchain. The SHA256SUMS block below is the laptop's input checksum list.
+
+```sh
+export S=/tmp/opencode/soilmotif-uncertainty-quantiles CASES=/tmp/opencode/soilmotif-uncertainty-quantiles/cases
+export BIN=$S/target-21.3.1/release/uncertainty-quantiles-cpu
+CARGO_TARGET_DIR=$S/target-21.3.1 cargo build --release --manifest-path experiments/uncertainty-quantiles/cpu/Cargo.toml --locked
+uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles/cases.py --out-dir "$CASES"
+# checksum comparison against the block below (hash lines only)
+sed -n '/SHA256SUMS-BEGIN/,/SHA256SUMS-END/p' experiments/uncertainty-quantiles/README.md | grep -E '^[0-9a-f]{64} ' | diff "$CASES/SHA256SUMS" - && echo SHA256SUMS match
+for c in golden edge edge_ascending base; do "$BIN" oracle "$CASES/$c"; done
+for c in golden edge edge_ascending base; do uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles/gpu.py --case-dir "$CASES/$c" --device-match R9700; done
+uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles/sweep.py --self-test
+uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles/sweep.py --base-dir "$CASES/base" --cpu-bin "$BIN" --device-match R9700 --out "$S/sweep-r9700.json" | tee "$S/sweep-r9700.log"
+```
+
+Expect 12 rows (measured or skipped with a reason), `f64` mismatches 0, and a verdict line
+`G41 verdict: GO|NO-GO|UNDETERMINED` with the deciding rows. The 780M table above is not a
+substitute for these numbers.
+
+SHA256SUMS of the laptop's regenerated cases (inputs only):
+
+<!-- SHA256SUMS-BEGIN -->
+```text
+a6ca7b51927b9daac606352fd07efa3678d0eb1215090b8c03396b5aa0feb923  base/case.json
+4adc52b82b6a52353945d7c3ef797a587ac4b6d603e50657c1a06267acd35702  base/mask.u32
+41b227616d28457a0aa68aa83f82039f27b779e4982cc3b7c0754334447aa34d  base/params.f64
+7b138ddd432b8d232e7ac4819c5aec4a5f5dfc1fd35619fb465449830d07289d  base/pixels.f64
+ce94574f3ec154a5a995daa97a2899687943e2516336ebba6cce0ed891d1799b  edge/case.json
+f8693b01b7867e0cd28e0df9ab735706e4f046dd43cbacab6d770eebcadf7118  edge/mask.u32
+e7546311201846d6bf7871bdce1927641399414456d8f61dbd782880f10776bc  edge/params.f64
+460d38a475ea8d18f7ede72b0f2de32a2347167fd2d83078e1616229e33a1346  edge/pixels.f64
+4690203fd58a7e650bf370bae8f1d901e5e82a6e1c6fae5966cbeaaff60403fd  edge_ascending/case.json
+f8693b01b7867e0cd28e0df9ab735706e4f046dd43cbacab6d770eebcadf7118  edge_ascending/mask.u32
+e7546311201846d6bf7871bdce1927641399414456d8f61dbd782880f10776bc  edge_ascending/params.f64
+460d38a475ea8d18f7ede72b0f2de32a2347167fd2d83078e1616229e33a1346  edge_ascending/pixels.f64
+0af9f98f94ff866e9b0bbc630003541d2cb4d48dfc4466df7d508354430d47ee  golden/case.json
+1645dafaadd8b1075dbb65a6a961a05d28e40d93da92293ce602dca244e85d6b  golden/mask.u32
+bd4a9c52426629ae38607c7e165c97a06ed67a584d674f39677d366e0dc55ac3  golden/params.f64
+b9c6e8c33a8c9ec31e0283d2bc1e1ad250dc86d6f2981a4d92c64426affaf2bd  golden/pixels.f64
+```
+<!-- SHA256SUMS-END -->
