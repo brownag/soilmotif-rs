@@ -79,17 +79,28 @@ def _judge(row: dict[str, Any]) -> tuple[bool, str, int | None]:
 
 
 def g41_rule(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """GO if some non-skipped row with N >= 128 and pixels >= 262144 has resident query at least
-    2x faster than the fastest CPU query and break-even <= 10 queries. Otherwise NO-GO."""
+    """GO if some measured row with N >= 128 and pixels >= 262144 has resident query at least 2x
+    faster than the fastest CPU query and break-even <= 10 queries. NO-GO if such rows were measured
+    and none passes. UNDETERMINED if no row is measured in that scope (nothing was measured)."""
     judged = []
     for r in rows:
         ok, why, be = _judge(r)
-        judged.append({"draws": r["draws"], "pixels": r["pixels"], "qualifies": ok, "reason": why, "break_even": be})
+        entry: dict[str, Any] = {"draws": r["draws"], "pixels": r["pixels"], "qualifies": ok,
+                                 "reason": why, "break_even": be}
+        if r["skipped"] is None:
+            cpu = r["cpu"]["query_ms"]
+            res = r["f64"]["resident_query_ms"]["median"]
+            entry.update({"cpu_ms": cpu, "resident_ms": res,
+                          "upload_ms": r["f64"]["upload_ms"]["median"],
+                          "speed_ratio_cpu_over_resident": cpu / res if res > 0 else None})
+        judged.append(entry)
+    in_scope = [j for j in judged if j["reason"] in ("go", "speed", "break-even")]
+    if not in_scope:
+        return {"verdict": "UNDETERMINED", "deciding": [], "rows": judged}
     hits = [j for j in judged if j["qualifies"]]
     if hits:
-        return {"verdict": "GO", "deciding": hits[:1], "rows": judged}
-    scope = [j for j in judged if j["reason"] in ("speed", "break-even")]
-    return {"verdict": "NO-GO", "deciding": scope[:3], "rows": judged}
+        return {"verdict": "GO", "deciding": hits, "rows": judged}
+    return {"verdict": "NO-GO", "deciding": in_scope, "rows": judged}
 
 
 def self_test() -> int:
@@ -107,11 +118,16 @@ def self_test() -> int:
     assert g41_rule([mk(512, big, 10, 4, 8)])["verdict"] == "GO"                          # go
     assert g41_rule([mk(512, big, 10, 6, 8)])["verdict"] == "NO-GO"                       # no-go on speed
     assert g41_rule([mk(512, big, 10, 4, 100)])["verdict"] == "NO-GO"                     # no-go on break-even
-    assert g41_rule([mk(32, big, 10, 4, 8)])["verdict"] == "NO-GO"                        # fast only at N=32
-    assert g41_rule([mk(128, 65536, 10, 4, 8)])["verdict"] == "NO-GO"                     # fast only below 262144 px
-    assert g41_rule([mk(512, big, 10, 4, 8, skipped={"reason": "x"})])["verdict"] == "NO-GO"  # skipped row
-    mixed = [mk(32, big, 10, 4, 8), mk(512, 262144, 10, 4, 8)]
-    assert g41_rule(mixed)["verdict"] == "GO"                                              # second row qualifies
+    assert g41_rule([mk(32, big, 10, 4, 8)])["verdict"] == "UNDETERMINED"                 # only N=32
+    assert g41_rule([mk(128, 65536, 10, 4, 8)])["verdict"] == "UNDETERMINED"              # only below 262144 px
+    assert g41_rule([mk(512, big, 10, 4, 8, skipped={"reason": "x"})])["verdict"] == "UNDETERMINED"  # skipped only
+    assert g41_rule([mk(32, big, 10, 4, 8), mk(512, big, 10, 6, 8)])["verdict"] == "NO-GO"  # fast N=32 beside slow qualifying
+    assert g41_rule([mk(32, big, 10, 4, 8), mk(512, 262144, 10, 4, 8)])["verdict"] == "GO"  # second row qualifies
+    # boundaries at N=128, 262144 px: exactly 2.0x and break-even exactly 10 is GO; 11 is NO-GO
+    assert g41_rule([mk(128, 262144, 10, 5, 50)])["verdict"] == "GO"
+    assert g41_rule([mk(128, 262144, 10, 5, 55)])["verdict"] == "NO-GO"
+    d = g41_rule([mk(512, big, 10, 4, 8), mk(128, 262144, 10, 4, 8)])["deciding"]
+    assert len(d) == 2 and all({"cpu_ms", "resident_ms", "upload_ms", "speed_ratio_cpu_over_resident"} <= set(x) for x in d)
     print("self-test ok")
     return 0
 
@@ -336,8 +352,9 @@ def main_sweep(args: argparse.Namespace) -> int:
         "tolerance": {"abs": TOL_ABS, "rel": TOL_REL},
         "timing_notes": ("f32: input narrowing happens before the upload timer (outside upload_s); "
                          "widening the readback into the f64 host array is inside readback_s. "
-                         "upload_s covers staging memcpy, buffer copies and the fence wait; "
-                         "allocation and command recording are outside. dispatch_s includes command recording."),
+                         "upload_s covers staging map and memcpy, command recording, buffer copies and the fence wait; "
+                         "buffer allocation, fence creation and f32 narrowing are outside it. "
+                         "dispatch_s includes command recording."),
         "host": platform.node(), "cpu_model": _cpu_model(), "thread_counts": threads,
         "device": dev, "device_local_heap_bytes": heap, "mem_available_bytes": avail,
         "base_dir": str(base_dir), "cpu_bin": str(args.cpu_bin), "repeats": args.repeats,
@@ -389,9 +406,13 @@ def main_sweep(args: argparse.Namespace) -> int:
     rule = g41_rule(rows)
     print(f"wrote {out_path}")
     if "R9700" in dev["name"]:
-        print(f"G41 verdict: {rule['verdict']} (deciding rows: {rule['deciding']})")
+        print(f"G41 verdict: {rule['verdict']}")
+        for d in rule["deciding"]:
+            print(f"  deciding: {d}")
     else:
         print(f"G41 rule: {rule['verdict']} -- not a verdict (device {dev['name']!r} is not R9700)")
+        for d in rule["deciding"]:
+            print(f"  deciding: {d}")
     return 0
 
 
