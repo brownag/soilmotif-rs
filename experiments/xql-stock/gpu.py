@@ -511,9 +511,9 @@ class VulkanStockRunner:
         chosen_idx = None
         for i in range(count.value):
             props = VkPhysicalDeviceProperties()
-            self.lib.vkGetPhysicalDeviceProperties(devs[i], ctypes.byref(props))
+            self.lib.vkGetPhysicalDeviceProperties(ctypes.c_void_p(devs[i]), ctypes.byref(props))
             feats = VkPhysicalDeviceFeatures()
-            self.lib.vkGetPhysicalDeviceFeatures(devs[i], ctypes.byref(feats))
+            self.lib.vkGetPhysicalDeviceFeatures(ctypes.c_void_p(devs[i]), ctypes.byref(feats))
             name = props.deviceName.decode("utf-8", errors="replace")
             info = {
                 "index": i,
@@ -541,7 +541,7 @@ class VulkanStockRunner:
 
         if not (0 <= chosen_idx < count.value):
             raise RuntimeError(f"Invalid device index {chosen_idx} (available: {count.value})")
-        self.phys_dev = devs[chosen_idx]
+        self.phys_dev = ctypes.c_void_p(devs[chosen_idx])
         self.device_info = self.devices_info[chosen_idx]
         if not self.device_info["shader_float64"]:
             raise RuntimeError(f"Selected device {self.device_info['name']} lacks shaderFloat64")
