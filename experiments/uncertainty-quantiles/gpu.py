@@ -16,6 +16,7 @@ import argparse
 import ctypes
 import importlib.util
 import struct
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -223,8 +224,14 @@ class UncertaintyRunner(VulkanStockRunner):
             raise ValueError(f"tile_pixels must be in [1, {MAX_TILE}]")
         # Inherited init builds an unused 8-binding layout and pipeline from this module.
         super().__init__(spv_path, device_index=device_index, device_match=device_match)
+        # The inherited selection falls back to another device when nothing matches; refuse that.
+        if device_match and device_index is None and device_match.lower() not in self.device_info["name"].lower():
+            names = ", ".join(repr(d["name"]) for d in self.devices_info) or "none"
+            super().close()
+            raise RuntimeError(f"no Vulkan device matches {device_match!r}; available: {names}")
         self.tile_pixels = tile_pixels
         self.tiles: list[Tile] = []
+        self.out_host: np.ndarray | None = None
         self.mem_report: dict[str, str] = {}
         self.case: Case | None = None
         self._declare_protos()
@@ -398,6 +405,9 @@ class UncertaintyRunner(VulkanStockRunner):
             raise ValueError("P must be >= 1")
         self._free_resident()
         self.case = case
+        # Pre-touched output, reused by every query so first-touch faults stay out of readback_s.
+        self.out_host = np.zeros((case.p, 3), dtype="<f8")
+        self.out_host.fill(0.0)
         t_tiles = (case.p + self.tile_pixels - 1) // self.tile_pixels
         pool_size = VkDescriptorPoolSize(type=7, descriptorCount=4 * t_tiles)
         dpci = VkDescriptorPoolCreateInfo(sType=33, maxSets=t_tiles, poolSizeCount=1, pPoolSizes=ctypes.pointer(pool_size))
@@ -496,7 +506,11 @@ class UncertaintyRunner(VulkanStockRunner):
         return {"upload_s": upload_s, "tiles": float(t_tiles)}
 
     def query(self, z_a: float, z_b: float) -> dict[str, Any]:
-        """Quantiles [P][3] for new bounds using resident draws. Returns timings and the array."""
+        """Quantiles [P][3] for new bounds using resident draws. Returns timings and the array.
+
+        The returned array is the runner's reused buffer and is overwritten by the next query;
+        callers must copy it if they need to keep it.
+        """
         if self.case is None:
             raise RuntimeError("upload() has not been called")
         if not (np.isfinite(z_a) and np.isfinite(z_b)):
@@ -507,7 +521,7 @@ class UncertaintyRunner(VulkanStockRunner):
             (t, ctypes.create_string_buffer(struct.pack("<IIIIdd", t.pn, case.n, asc, 0, float(z_a), float(z_b)), 32))
             for t in self.tiles
         ]
-        out = np.empty((case.p, 3), dtype="<f8")
+        out = self.out_host
 
         # Dispatch timer: record compute per tile, one submit per tile, one wait at the end.
         t0 = time.perf_counter()
@@ -568,7 +582,11 @@ def main(argv: list[str] | None = None) -> int:
     ref = ref.reshape(case.p, 3)
 
     spv = xql.compile_shader(SHADER, args.spv_dir / "uncertainty.spv")
-    runner = UncertaintyRunner(spv, device_index=args.device_index, device_match=args.device_match, tile_pixels=args.tile_pixels)
+    try:
+        runner = UncertaintyRunner(spv, device_index=args.device_index, device_match=args.device_match, tile_pixels=args.tile_pixels)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     try:
         print(f"device: {runner.device_info['name']}")
         up = runner.upload(case)
