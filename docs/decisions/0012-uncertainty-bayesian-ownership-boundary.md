@@ -1,7 +1,7 @@
 ---
 id: "0012"
 title: "Uncertainty, Bootstrap, and Bayesian Ownership Boundary and G42 Draw Contract"
-status: "Proposed"
+status: "Accepted"
 date: "2026-12-27"
 authors:
   - "Andrew Gene Brown"
