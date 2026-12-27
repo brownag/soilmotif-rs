@@ -96,8 +96,7 @@ Host `thinkpad-P14S`: Ryzen 7 PRO 8840HS (AVX-512, SIMD level `Avx512`), Radeon 
 PHOENIX, driver `104865800`, Vulkan API 1.4.318). Code at commit `a762ecf`, clean tree.
 Thread counts `1, 8, 16` (8 physical cores, 16 logical). One first run and 5 warm repeats for CPU
 and GPU; each GPU first run is checked before timing. Median in ms; the CPU column is the fastest
-warm median over thread counts, with the thread count in parentheses. All 12 points measured, none
-skipped; `f64` mismatches 0 on the first 4,096 pixels of every point, and every 4,096-pixel block of
+warm median over thread counts, with the thread count in parentheses. All 12 points measured; `f64` mismatches 0 on the first 4,096 pixels of every point, and every 4,096-pixel block of
 every point is bitwise equal to the first block. Sweep wall time 182 s. Raw JSON (not committed):
 `/tmp/opencode/soilmotif-uncertainty-quantiles/s-21.3.1/sweep-780m.json`.
 
@@ -131,8 +130,9 @@ case (780M): golden 5.24e-6 abs / 1.48e-7 rel; edge 3.66e-6 / 1.14e-7; edge_asce
 Fixed before measuring. Compare R9700 `f64` with the fastest CPU thread count on the same host.
 GO if some measured row with `N >= 128` and `pixels >= 262144` has a resident query at least 2x
 faster than the CPU query (`cpu / resident >= 2`) and break-even `ceil(upload / (cpu - resident))`
-is at most 10. NO-GO if such rows were measured and none passes. UNDETERMINED if no row is measured
-in that scope; nothing is decided then. `f32` is never used. The verdict line is printed only when
+is at most 10. Otherwise NO-GO. The rule needs the full 12-point grid: if the largest point does not
+fit in memory, the sweep exits with an error before measuring anything, and a partial grid gives no
+verdict. `f32` is never used. The verdict line is printed only when
 the device name contains `R9700`; otherwise the line reads "not a verdict".
 
 780M outcome: NO-GO rule result, printed as "not a verdict" (device is not R9700). Deciding rows
@@ -145,6 +145,7 @@ Precondition: the branch is on the host (for example from a `git bundle`). Recor
 and toolchain. The SHA256SUMS block below is the laptop's input checksum list.
 
 ```sh
+set -o pipefail  # keep the sweep exit code through tee
 export S=/tmp/opencode/soilmotif-uncertainty-quantiles CASES=/tmp/opencode/soilmotif-uncertainty-quantiles/cases
 export BIN=$S/target-21.3.1/release/uncertainty-quantiles-cpu
 CARGO_TARGET_DIR=$S/target-21.3.1 cargo build --release --manifest-path experiments/uncertainty-quantiles/cpu/Cargo.toml --locked
@@ -157,8 +158,8 @@ uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles
 uv run --no-project --with numpy==2.5.3 python experiments/uncertainty-quantiles/sweep.py --base-dir "$CASES/base" --cpu-bin "$BIN" --device-match R9700 --out "$S/sweep-r9700.json" | tee "$S/sweep-r9700.log"
 ```
 
-Expect 12 rows (measured or skipped with a reason), `f64` mismatches 0, and a verdict line
-`G41 verdict: GO|NO-GO|UNDETERMINED` with the deciding rows. The 780M table above is not a
+Expect 12 measured rows, `f64` mismatches 0, and a verdict line
+`G41 verdict: GO|NO-GO` with the deciding rows. The 780M table above is not a
 substitute for these numbers.
 
 SHA256SUMS of the laptop's regenerated cases (inputs only):

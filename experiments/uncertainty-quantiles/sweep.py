@@ -63,8 +63,6 @@ def break_even(upload_ms: float, cpu_ms: float, resident_ms: float) -> int | Non
 
 
 def _judge(row: dict[str, Any]) -> tuple[bool, str, int | None]:
-    if row["skipped"] is not None:
-        return False, "skipped", None
     if row["draws"] < QUALIFY_MIN_DRAWS or row["pixels"] < QUALIFY_MIN_PIXELS:
         return False, "outside qualifying N or pixels", None
     cpu = row["cpu"]["query_ms"]
@@ -80,23 +78,22 @@ def _judge(row: dict[str, Any]) -> tuple[bool, str, int | None]:
 
 def g41_rule(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """GO if some measured row with N >= 128 and pixels >= 262144 has resident query at least 2x
-    faster than the fastest CPU query and break-even <= 10 queries. NO-GO if such rows were measured
-    and none passes. UNDETERMINED if no row is measured in that scope (nothing was measured)."""
+    faster than the fastest CPU query and break-even <= 10 queries. Otherwise NO-GO. Raises if no
+    row is in that scope: there is no verdict without measurements."""
     judged = []
     for r in rows:
         ok, why, be = _judge(r)
         entry: dict[str, Any] = {"draws": r["draws"], "pixels": r["pixels"], "qualifies": ok,
                                  "reason": why, "break_even": be}
-        if r["skipped"] is None:
-            cpu = r["cpu"]["query_ms"]
-            res = r["f64"]["resident_query_ms"]["median"]
-            entry.update({"cpu_ms": cpu, "resident_ms": res,
-                          "upload_ms": r["f64"]["upload_ms"]["median"],
-                          "speed_ratio_cpu_over_resident": cpu / res if res > 0 else None})
+        cpu = r["cpu"]["query_ms"]
+        res = r["f64"]["resident_query_ms"]["median"]
+        entry.update({"cpu_ms": cpu, "resident_ms": res,
+                      "upload_ms": r["f64"]["upload_ms"]["median"],
+                      "speed_ratio_cpu_over_resident": cpu / res if res > 0 else None})
         judged.append(entry)
     in_scope = [j for j in judged if j["reason"] in ("go", "speed", "break-even")]
     if not in_scope:
-        return {"verdict": "UNDETERMINED", "deciding": [], "rows": judged}
+        raise ValueError("no measured row in the G41 scope")
     hits = [j for j in judged if j["qualifies"]]
     if hits:
         return {"verdict": "GO", "deciding": hits, "rows": judged}
@@ -104,9 +101,9 @@ def g41_rule(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def self_test() -> int:
-    def mk(draws, pixels, cpu, res, up, skipped=None):
+    def mk(draws, pixels, cpu, res, up):
         return {
-            "draws": draws, "pixels": pixels, "skipped": skipped,
+            "draws": draws, "pixels": pixels,
             "cpu": {"query_ms": cpu},
             "f64": {"resident_query_ms": {"median": res}, "upload_ms": {"median": up}},
         }
@@ -118,9 +115,13 @@ def self_test() -> int:
     assert g41_rule([mk(512, big, 10, 4, 8)])["verdict"] == "GO"                          # go
     assert g41_rule([mk(512, big, 10, 6, 8)])["verdict"] == "NO-GO"                       # no-go on speed
     assert g41_rule([mk(512, big, 10, 4, 100)])["verdict"] == "NO-GO"                     # no-go on break-even
-    assert g41_rule([mk(32, big, 10, 4, 8)])["verdict"] == "UNDETERMINED"                 # only N=32
-    assert g41_rule([mk(128, 65536, 10, 4, 8)])["verdict"] == "UNDETERMINED"              # only below 262144 px
-    assert g41_rule([mk(512, big, 10, 4, 8, skipped={"reason": "x"})])["verdict"] == "UNDETERMINED"  # skipped only
+    for out_of_scope in (mk(32, big, 10, 4, 8), mk(128, 65536, 10, 4, 8)):                 # N or pixels too small
+        try:
+            g41_rule([out_of_scope])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("out-of-scope rows must not produce a verdict")
     assert g41_rule([mk(32, big, 10, 4, 8), mk(512, big, 10, 6, 8)])["verdict"] == "NO-GO"  # fast N=32 beside slow qualifying
     assert g41_rule([mk(32, big, 10, 4, 8), mk(512, 262144, 10, 4, 8)])["verdict"] == "GO"  # second row qualifies
     # boundaries at N=128, 262144 px: exactly 2.0x and break-even exactly 10 is GO; 11 is NO-GO
@@ -185,31 +186,22 @@ def stats(xs: list[float]) -> dict[str, float]:
     return {"median": statistics.median(xs), "min": min(xs), "max": max(xs), "n": len(xs)}
 
 
-def host_and_device_bytes(P: int, N: int, e: int) -> tuple[int, int]:
-    """Conservative byte counts. host: numpy replica + CPU bench copy (not simultaneous, counted
-    together) + one tile's staging + readback staging + out_host. device: resident buffers."""
-    replica = P * N * 16 + P * N * 4 + P * 40
-    tile = min(P, gpu.MAX_TILE)
-    tile_stage = tile * (N * 16 + N * 4 + 40)
-    host = 2 * replica + tile_stage + tile * 3 * 8 + P * 3 * 8
-    device = P * N * (2 * e + 4) + P * 5 * e + P * 3 * e
-    return host, device
+def require_memory(pixels: list[int], draws: list[int], fraction: float, avail: int, heap: int, integrated: bool) -> None:
+    """Fail before any timing if the largest point does not fit; points are never skipped.
 
-
-def budget_reason(P: int, N: int, fraction: float, avail: int, heap: int, integrated: bool) -> tuple[str | None, dict[str, int]]:
-    host64, dev64 = host_and_device_bytes(P, N, 8)
-    limit_host = int(fraction * avail)
-    limit_dev = int(fraction * heap)
-    info = {"host_bytes": host64, "device_bytes": dev64, "limit_host": limit_host, "limit_device": limit_dev}
+    host: one replica (the CPU bench exits before the numpy replica is built), one tile's upload
+    staging, readback staging and out_host. device: f64 resident buffers."""
+    P, N = max(pixels), max(draws)
+    replica = P * (N * 20 + 40)
+    host = replica + min(P, gpu.MAX_TILE) * (N * 20 + 40) + 2 * P * 24
+    device = replica + P * 24
     if integrated:
-        if host64 + dev64 > limit_host:
-            return f"integrated GPU: host+device f64 {host64 + dev64} B > {fraction} x MemAvailable {limit_host} B", info
-    else:
-        if host64 > limit_host:
-            return f"host f64 {host64} B > {fraction} x MemAvailable {limit_host} B", info
-        if dev64 > limit_dev:
-            return f"device-resident f64 {dev64} B > {fraction} x device-local heap {limit_dev} B", info
-    return None, info
+        host += device  # shared system memory
+    for what, need, have in (("host memory", host, avail), ("device-local heap", device, heap)):
+        if need > fraction * have:
+            raise RuntimeError(f"N={N} P={P} needs {need / 2**30:.1f} GiB of {what}, "
+                               f"limit {fraction * have / 2**30:.1f} GiB ({fraction} x {have / 2**30:.1f}); "
+                               "nothing was measured")
 
 
 def write_truncated_oracles(base: gpu.Case, base_dir: Path, out_parent: Path, cpu_bin: Path, draws: list[int]) -> dict[int, np.ndarray]:
@@ -344,6 +336,8 @@ def main_sweep(args: argparse.Namespace) -> int:
     print(f"device: {dev['name']} driver={dev.get('driver_version')} api={dev.get('api_version')}")
     print(f"threads={threads} MemAvailable={avail} device-local heap={heap} integrated={integrated}")
 
+    require_memory(args.pixels, args.draws, args.memory_fraction, avail, heap, integrated)
+
     refs = write_truncated_oracles(base, base_dir, out_parent, args.cpu_bin, args.draws)
     spv32 = gpu.compile_variant("f32", spv_dir / "uncertainty_f32.spv")
 
@@ -361,22 +355,17 @@ def main_sweep(args: argparse.Namespace) -> int:
         "memory_fraction": args.memory_fraction, "git": git_info(),
         "utc_date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    rule: dict[str, Any] | None = None
+
     def write(status_text: str) -> None:
         out_path.write_text(json.dumps({"status": status_text, **meta, "rows": rows,
-                                        "g41_rule": g41_rule(rows) if rows else None,
-                                        "verdict_printed": "R9700" in dev["name"]}, indent=2))
+                                        "g41_rule": rule,
+                                        "verdict_printed": rule is not None and "R9700" in dev["name"]}, indent=2))
 
     for N in args.draws:
         for P in args.pixels:
             t_point = datetime.now()
-            skip, info = budget_reason(P, N, args.memory_fraction, avail, heap, integrated)
-            row: dict[str, Any] = {"draws": N, "pixels": P, "skipped": None}
-            if skip:
-                row["skipped"] = {"reason": skip, **info}
-                rows.append(row)
-                print(f"  N={N} P={P}: SKIPPED ({skip})", flush=True)
-                write("running")
-                continue
+            row: dict[str, Any] = {"draws": N, "pixels": P}
             # CPU subprocesses first; replicas are built only after they have exited.
             row["cpu"] = cpu_point(args.cpu_bin, base_dir, P, N, threads, args.repeats)
             gc.collect()
@@ -402,9 +391,14 @@ def main_sweep(args: argparse.Namespace) -> int:
                   f"err={row['f32']['error']['max_abs_err']:.3e} "
                   f"({(datetime.now() - t_point).total_seconds():.1f}s)", flush=True)
             write("running")
+    # Only the full grid can decide: a partial grid could hide the row that passes.
+    if set(DEFAULT_DRAWS) <= set(args.draws) and set(DEFAULT_PIXELS) <= set(args.pixels):
+        rule = g41_rule(rows)
     write("complete")
-    rule = g41_rule(rows)
     print(f"wrote {out_path}")
+    if rule is None:
+        print("G41 rule: not evaluated (partial grid)")
+        return 0
     if "R9700" in dev["name"]:
         print(f"G41 verdict: {rule['verdict']}")
         for d in rule["deciding"]:
@@ -424,9 +418,6 @@ def render_markdown(path: Path) -> str:
         "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for r in data["rows"]:
-        if r["skipped"]:
-            lines.append(f"| {r['draws']} | {r['pixels']:,} | skipped: {r['skipped']['reason']} |" + " |" * 9)
-            continue
         f, g, c = r["f64"], r["f32"], r["cpu"]
         lines.append(
             f"| {r['draws']} | {r['pixels']:,} | {c['query_ms']:.3f} ({c['threads_used']}) | "
