@@ -200,7 +200,7 @@ b9c6e8c33a8c9ec31e0283d2bc1e1ad250dc86d6f2981a4d92c64426affaf2bd  golden/pixels.
   Maximum error 2.842e-14 (base). Sweep self-test passed.
 - Sweep: run once, exit 0, 12 of 12 points measured. The sweep's own `f64` parity had 0
   mismatches on 4,096 checked pixels per point. Every block was bitwise equal to the first.
-  Log: `$S/sweep-r9700.log`. Raw JSON: `$S/sweep-r9700.json` (not committed).
+  Raw JSON: `planning/data/21-sweep-r9700.json`.
 - CPU: thread counts 1, 16 and 32; SIMD level `Avx512`. Each CPU column is the fastest warm
   median over those counts.
 - Table (`sweep.py --markdown`):
