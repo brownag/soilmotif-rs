@@ -1,12 +1,45 @@
 #version 450
+#ifndef USE_F32
 #extension GL_ARB_gpu_shader_fp64 : require
+#endif
 
-// f64 depth-integrated stock quantiles for soilmotif.draws.v1 draws, wetting_front shape.
+// Depth-integrated stock quantiles for soilmotif.draws.v1 draws, wetting_front shape.
 // Mirrors cpu/src/oracle.rs. One workgroup per pixel (p = gl_WorkGroupID.x, tile-local).
 // Counted draw stocks are staged in shared memory as s[0..M) with +inf padding, bitonic-sorted,
 // and the three linear quantiles are read from the counted prefix s[0..k).
-// Shared use is 512*8 + 4 bytes (4,100 B), under the 16,384 B minimum that Vulkan guarantees
-// for maxComputeSharedMemorySize, so no runtime limit query is made.
+// Shared use is 512*sizeof(REAL) + 4 bytes (4,100 B for f64, 2,052 B for f32), under the 16,384 B
+// minimum that Vulkan guarantees for maxComputeSharedMemorySize, so no runtime limit query is made.
+//
+// Build variants: default is f64 (authoritative). -DUSE_F32 gives a float build with the same
+// algorithm; inputs are narrowed by the host. Literals are object macros (GLSL has no ## paste).
+
+#ifdef USE_F32
+#define REAL float
+#define K0 0.0
+#define K1 1.0
+#define K2 2.0
+#define K01 0.1
+#define K05 0.5
+#define K09 0.9
+#define KTINY 1.0e-10
+#define KN1 0.8611363115940526
+#define KN2 0.33998104358485626
+#define KW1 0.34785484513745385
+#define KW2 0.6521451548625461
+#else
+#define REAL double
+#define K0 0.0LF
+#define K1 1.0LF
+#define K2 2.0LF
+#define K01 0.1LF
+#define K05 0.5LF
+#define K09 0.9LF
+#define KTINY 1.0e-10LF
+#define KN1 0.8611363115940526LF
+#define KN2 0.33998104358485626LF
+#define KW1 0.34785484513745385LF
+#define KW2 0.6521451548625461LF
+#endif
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -15,27 +48,39 @@ layout(push_constant) uniform Params {
     uint N;
     uint ascending;
     uint pad;
-    double z_a;
-    double z_b;
+    REAL z_a;
+    REAL z_b;
 } pc;
 
-layout(std430, binding = 0) readonly buffer Draws  { double prm[]; };  // [P][N][2]
-layout(std430, binding = 1) readonly buffer Masks  { uint msk[]; };    // [P][N]
-layout(std430, binding = 2) readonly buffer Pixels { double px[]; };   // [P][5]
-layout(std430, binding = 3) writeonly buffer Out   { double outq[]; }; // [P][3]
+layout(std430, binding = 0) readonly buffer Draws  { REAL prm[]; };   // [P][N][2]
+layout(std430, binding = 1) readonly buffer Masks  { uint msk[]; };   // [P][N]
+layout(std430, binding = 2) readonly buffer Pixels { REAL px[]; };    // [P][5]
+layout(std430, binding = 3) writeonly buffer Out   { REAL outq[]; };  // [P][3]
 
 const uint WG = 64u;
 const uint MAX_N = 512u;
 
-shared double s[MAX_N];
+shared REAL s[MAX_N];
 shared uint nCounted;
 
 // GL4 nodes and weights (same as gl4 in soilmotif-core integrate.rs).
-const double GL_NODE[4] = double[4](
-    -0.8611363115940526LF, -0.33998104358485626LF, 0.33998104358485626LF, 0.8611363115940526LF);
-const double GL_W[4] = double[4](
-    0.34785484513745385LF, 0.6521451548625461LF, 0.6521451548625461LF, 0.34785484513745385LF);
+const REAL GL_NODE[4] = REAL[4](-KN1, -KN2, KN2, KN1);
+const REAL GL_W[4] = REAL[4](KW1, KW2, KW2, KW1);
 
+#ifdef USE_F32
+// Finite test on the exponent bits; never relies on isnan/isinf being preserved.
+bool is_finite_bits(REAL v) {
+    return ((floatBitsToUint(v) >> 23) & 0xFFu) != 0xFFu;
+}
+
+REAL make_nan() {
+    return uintBitsToFloat(0x7fc00000u);
+}
+
+REAL make_inf() {
+    return uintBitsToFloat(0x7f800000u);
+}
+#else
 // Finite test on the exponent bits; never relies on isnan/isinf being preserved.
 bool is_finite_bits(double v) {
     return ((unpackDouble2x32(v).y >> 20) & 0x7FFu) != 0x7FFu;
@@ -48,42 +93,43 @@ double make_nan() {
 double make_inf() {
     return packDouble2x32(uvec2(0u, 0x7ff00000u));
 }
+#endif
 
-double value_of(double f, double omin, double orange, bool tiny) {
+REAL value_of(REAL f, REAL omin, REAL orange, bool tiny) {
     return tiny ? omin : omin + orange * f;
 }
 
 // Integral of the value over one piece [x0, x1] inside [a, b], where the curve is
 // s = 2t^2 with t = (d - a)/(b - a) if lower, else s = 1 - 2t^2 with t = (d - b)/(b - a).
-double sigmoid_piece(double x0, double x1, double a, double b, bool lower, bool asc,
-                     double omin, double orange, bool tiny) {
-    double width = x1 - x0;
-    if (!(width > 0.0LF)) return 0.0LF;
-    double hw = width / 2.0LF;
-    double w = b - a;
-    double sum = 0.0LF;
+REAL sigmoid_piece(REAL x0, REAL x1, REAL a, REAL b, bool lower, bool asc,
+                   REAL omin, REAL orange, bool tiny) {
+    REAL width = x1 - x0;
+    if (!(width > K0)) return K0;
+    REAL hw = width / K2;
+    REAL w = b - a;
+    REAL sum = K0;
     for (uint k = 0u; k < 4u; ++k) {
-        double d = x0 + hw * (1.0LF + GL_NODE[k]);
-        double t = lower ? (d - a) / w : (d - b) / w;
-        double sg = lower ? 2.0LF * t * t : 1.0LF - 2.0LF * t * t;
-        double f = asc ? sg : 1.0LF - sg;
+        REAL d = x0 + hw * (K1 + GL_NODE[k]);
+        REAL t = lower ? (d - a) / w : (d - b) / w;
+        REAL sg = lower ? K2 * t * t : K1 - K2 * t * t;
+        REAL f = asc ? sg : K1 - sg;
         sum += GL_W[k] * value_of(f, omin, orange, tiny);
     }
-    return width * (sum / 2.0LF);
+    return width * (sum / K2);
 }
 
 // Integral over [lo, hi] of the draw value for a counted draw (start < end, finite).
-double draw_integral(double start, double end, double lo, double hi,
-                     double omin, double orange, bool tiny, bool asc) {
-    if (!(hi > lo)) return 0.0LF;
-    double mid = (start + end) / 2.0LF;
-    double c0 = clamp(start, lo, hi);
-    double c1 = clamp(mid, lo, hi);
-    double c2 = clamp(end, lo, hi);
+REAL draw_integral(REAL start, REAL end, REAL lo, REAL hi,
+                   REAL omin, REAL orange, bool tiny, bool asc) {
+    if (!(hi > lo)) return K0;
+    REAL mid = (start + end) / K2;
+    REAL c0 = clamp(start, lo, hi);
+    REAL c1 = clamp(mid, lo, hi);
+    REAL c2 = clamp(end, lo, hi);
     // Below start the curve is 0, above end it is 1 (before the flip for descending).
-    double f_low = asc ? 0.0LF : 1.0LF;
-    double f_high = asc ? 1.0LF : 0.0LF;
-    double total = (c0 - lo) * value_of(f_low, omin, orange, tiny);
+    REAL f_low = asc ? K0 : K1;
+    REAL f_high = asc ? K1 : K0;
+    REAL total = (c0 - lo) * value_of(f_low, omin, orange, tiny);
     total += sigmoid_piece(c0, c1, start, end, true, asc, omin, orange, tiny);
     total += sigmoid_piece(c1, c2, start, end, false, asc, omin, orange, tiny);
     total += (hi - c2) * value_of(f_high, omin, orange, tiny);
@@ -100,18 +146,18 @@ void main() {
     uint M = 1u;
     while (M < N) M <<= 1u;
 
-    double omin = px[5u * p + 0u];
-    double omax = px[5u * p + 1u];
-    double bd = px[5u * p + 2u];
-    double rf = px[5u * p + 3u];
-    double zmax = px[5u * p + 4u];
+    REAL omin = px[5u * p + 0u];
+    REAL omax = px[5u * p + 1u];
+    REAL bd = px[5u * p + 2u];
+    REAL rf = px[5u * p + 3u];
+    REAL zmax = px[5u * p + 4u];
     bool pix_ok = is_finite_bits(omin) && is_finite_bits(omax) && is_finite_bits(bd)
                && is_finite_bits(rf) && is_finite_bits(zmax);
-    double orange = omax - omin;
-    bool tiny = orange < 1.0e-10LF;
-    double factor = 0.1LF * bd * clamp(1.0LF - rf, 0.0LF, 1.0LF);
-    double lo = max(pc.z_a, 0.0LF);
-    double hi = min(pc.z_b, zmax);
+    REAL orange = omax - omin;
+    bool tiny = orange < KTINY;
+    REAL factor = K01 * bd * clamp(K1 - rf, K0, K1);
+    REAL lo = max(pc.z_a, K0);
+    REAL hi = min(pc.z_b, zmax);
 
     if (lid == 0u) nCounted = 0u;
     memoryBarrierShared(); barrier();
@@ -119,11 +165,11 @@ void main() {
     // Fill: counted draws store their stock, everything else is +inf.
     for (uint idx = lid; idx < M; idx += WG) {
         bool counted = false;
-        double v = make_inf();
+        REAL v = make_inf();
         if (pix_ok && idx < N) {
             uint dr = p * N + idx;
-            double st = prm[2u * dr + 0u];
-            double en = prm[2u * dr + 1u];
+            REAL st = prm[2u * dr + 0u];
+            REAL en = prm[2u * dr + 1u];
             if (msk[dr] == 1u && is_finite_bits(st) && is_finite_bits(en) && st < en) {
                 counted = true;
                 v = factor * draw_integral(st, en, lo, hi, omin, orange, tiny, asc);
@@ -142,8 +188,8 @@ void main() {
                 uint i = ((t & ~(jj - 1u)) << 1u) | (t & (jj - 1u));
                 uint l = i | jj;
                 bool up = (i & kk) == 0u;
-                double a = s[i];
-                double b = s[l];
+                REAL a = s[i];
+                REAL b = s[l];
                 if ((a > b) == up) {
                     s[i] = b;
                     s[l] = a;
@@ -155,18 +201,18 @@ void main() {
 
     uint k = nCounted;
     if (lid < 3u) {
-        double q = (lid == 0u) ? 0.1LF : ((lid == 1u) ? 0.5LF : 0.9LF);
-        double res;
+        REAL q = (lid == 0u) ? K01 : ((lid == 1u) ? K05 : K09);
+        REAL res;
         if (k == 0u) {
             res = make_nan();
         } else {
-            double pos = q * double(k - 1u);
-            double fl = floor(pos);
-            double ce = ceil(pos);
+            REAL pos = q * REAL(k - 1u);
+            REAL fl = floor(pos);
+            REAL ce = ceil(pos);
             uint ilo = uint(fl);
             uint ihi = uint(ce);
-            double frac = pos - fl;
-            res = (ilo == ihi) ? s[ilo] : s[ilo] * (1.0LF - frac) + s[ihi] * frac;
+            REAL frac = pos - fl;
+            res = (ilo == ihi) ? s[ilo] : s[ilo] * (K1 - frac) + s[ihi] * frac;
         }
         outq[3u * p + lid] = res;
     }

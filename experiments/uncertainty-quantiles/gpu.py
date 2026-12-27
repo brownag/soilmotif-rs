@@ -15,7 +15,9 @@ from __future__ import annotations
 import argparse
 import ctypes
 import importlib.util
+import shutil
 import struct
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 SHADER = HERE / "uncertainty.comp"
+PRECISIONS = ("f64", "f32")
 XQL_GPU = HERE.parent / "xql-stock" / "gpu.py"
 DEFAULT_SPV_DIR = Path("/tmp/opencode/soilmotif-uncertainty-quantiles/spv")
 DEFAULT_TILE = 32768
@@ -89,6 +92,7 @@ VkCommandBufferAllocateInfo = xql.VkCommandBufferAllocateInfo
 VkCommandBufferBeginInfo = xql.VkCommandBufferBeginInfo
 VkSubmitInfo = xql.VkSubmitInfo
 VkFenceCreateInfo = xql.VkFenceCreateInfo
+VkPhysicalDeviceProperties = xql.VkPhysicalDeviceProperties
 
 
 class VkBufferCopy(ctypes.Structure):
@@ -171,6 +175,39 @@ class Case:
     pixels: np.ndarray  # '<f8' [P][5]
 
 
+def compile_variant(precision: str, spv_path: Path) -> Path:
+    """f64 uses the shared mtime-cached compile; f32 adds -DUSE_F32 (glslc only, always rebuilt)."""
+    if precision == "f64":
+        return xql.compile_shader(SHADER, spv_path)
+    if precision != "f32":
+        raise ValueError(f"precision must be one of {PRECISIONS}")
+    glslc = shutil.which("glslc")
+    if glslc is None:
+        raise RuntimeError("glslc not found on PATH (needed for the f32 variant)")
+    spv_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [glslc, "--target-env=vulkan1.3", "-O", "-DUSE_F32", str(SHADER), "-o", str(spv_path)],
+        check=True,
+    )
+    return spv_path
+
+
+def error_report(got: np.ndarray, ref: np.ndarray) -> dict[str, Any]:
+    """f32 error against the f64 oracle: max abs and rel over pixels finite in both, plus pattern counts."""
+    gn, rn = np.isnan(got), np.isnan(ref)
+    both = ~gn & ~rn & np.isfinite(got) & np.isfinite(ref)
+    err = np.abs(got - ref)
+    nz = both & (np.abs(ref) > 0)
+    max_abs = float(err[both].max()) if both.any() else 0.0
+    max_rel = float((err[nz] / np.abs(ref[nz])).max()) if nz.any() else 0.0
+    return {
+        "max_abs_err": max_abs,
+        "max_rel_err": max_rel,
+        "nan_pattern_mismatches": int(np.count_nonzero(gn != rn)),
+        "pixels": int(ref.shape[0]),
+    }
+
+
 def load_case(case_dir: Path) -> Case:
     import json
 
@@ -219,9 +256,14 @@ class UncertaintyRunner(VulkanStockRunner):
         device_index: int | None = None,
         device_match: str | None = None,
         tile_pixels: int = DEFAULT_TILE,
+        precision: str = "f64",
     ) -> None:
         if not 1 <= tile_pixels <= MAX_TILE:
             raise ValueError(f"tile_pixels must be in [1, {MAX_TILE}]")
+        if precision not in PRECISIONS:
+            raise ValueError(f"precision must be one of {PRECISIONS}")
+        self.precision = precision
+        self.elem = 8 if precision == "f64" else 4  # bytes per real value on the device
         # Inherited init builds an unused 8-binding layout and pipeline from this module.
         super().__init__(spv_path, device_index=device_index, device_match=device_match)
         # The inherited selection falls back to another device when nothing matches; refuse that.
@@ -236,6 +278,12 @@ class UncertaintyRunner(VulkanStockRunner):
         self.case: Case | None = None
         self._declare_protos()
         self._build_pipeline()
+        # Driver version is not in the inherited device_info; read it from the same physical device.
+        self.lib.vkGetPhysicalDeviceProperties.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        props = VkPhysicalDeviceProperties()
+        self.lib.vkGetPhysicalDeviceProperties(self.phys_dev, ctypes.byref(props))
+        self.driver_version = int(props.driverVersion)
+        self.device_info["driver_version"] = self.driver_version
 
     # ---- ctypes prototypes (argtypes set on every call this class makes) -------------------
     def _declare_protos(self) -> None:
@@ -430,21 +478,23 @@ class UncertaintyRunner(VulkanStockRunner):
         storage_dst = VK_BUFFER_USAGE_TRANSFER_DST_BIT
         storage = 0x20  # STORAGE_BUFFER
         upload_s = 0.0
+        # f32: host narrowing happens in srcs below, before t0, so it is outside upload_s.
+        real = "<f8" if self.precision == "f64" else "<f4"
         for ti in range(t_tiles):
             p0 = ti * self.tile_pixels
             pn = min(self.tile_pixels, case.p - p0)
             srcs = [
-                np.ascontiguousarray(case.params[p0 : p0 + pn], dtype="<f8").ravel(),
+                np.ascontiguousarray(case.params[p0 : p0 + pn], dtype=real).ravel(),
                 np.ascontiguousarray(case.mask[p0 : p0 + pn], dtype="<u4").ravel(),
-                np.ascontiguousarray(case.pixels[p0 : p0 + pn], dtype="<f8").ravel(),
+                np.ascontiguousarray(case.pixels[p0 : p0 + pn], dtype=real).ravel(),
             ]
             dev = [
                 self._alloc(srcs[0].nbytes, storage | storage_dst, dev_combo, "resident draws (params)"),
                 self._alloc(srcs[1].nbytes, storage | storage_dst, dev_combo, "resident masks"),
                 self._alloc(srcs[2].nbytes, storage | storage_dst, dev_combo, "resident pixels"),
             ]
-            out = self._alloc(pn * 3 * 8, storage | storage_src, dev_combo, "resident output")
-            rb = self._alloc(pn * 3 * 8, storage_dst, rb_combos, "readback staging")
+            out = self._alloc(pn * 3 * self.elem, storage | storage_src, dev_combo, "resident output")
+            rb = self._alloc(pn * 3 * self.elem, storage_dst, rb_combos, "readback staging")
             rb.ptr = self._map(rb)
             rb.needs_invalidate = not (rb.flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
             stage = [
@@ -490,7 +540,7 @@ class UncertaintyRunner(VulkanStockRunner):
             # Readback copy (recorded once; submitted per query).
             cb_rb = ctypes.c_void_p(cbs[3 * ti + 2])
             self._begin(cb_rb)
-            region = VkBufferCopy(0, 0, pn * 3 * 8)
+            region = VkBufferCopy(0, 0, pn * 3 * self.elem)
             self.lib.vkCmdCopyBuffer(cb_rb, out.buf, rb.buf, 1, ctypes.byref(region))
             self._barrier(cb_rb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT)
@@ -517,10 +567,15 @@ class UncertaintyRunner(VulkanStockRunner):
             raise ValueError("z_a and z_b must be finite")
         case = self.case
         asc = 1 if case.ascending else 0
-        push = [
-            (t, ctypes.create_string_buffer(struct.pack("<IIIIdd", t.pn, case.n, asc, 0, float(z_a), float(z_b)), 32))
-            for t in self.tiles
-        ]
+        if self.elem == 8:
+            pk = struct.pack("<IIIIdd", 0, case.n, asc, 0, float(z_a), float(z_b))
+        else:  # f32 shader reads two floats at offsets 16 and 20; the rest of the 32-byte range is padding
+            pk = struct.pack("<IIIIff", 0, case.n, asc, 0, float(z_a), float(z_b)) + bytes(8)
+        push = []
+        for t in self.tiles:
+            b = bytearray(pk)
+            struct.pack_into("<I", b, 0, t.pn)
+            push.append((t, ctypes.create_string_buffer(bytes(b), 32)))
         out = self.out_host
 
         # Dispatch timer: record compute per tile, one submit per tile, one wait at the end.
@@ -552,7 +607,11 @@ class UncertaintyRunner(VulkanStockRunner):
                     offset=0, size=xql.VK_WHOLE_SIZE,
                 )
                 _check(self.lib.vkInvalidateMappedMemoryRanges(self.device, 1, ctypes.byref(rng)), "vkInvalidateMappedMemoryRanges")
-            ctypes.memmove(out.ctypes.data + t.p0 * 3 * 8, t.rb.ptr, t.pn * 3 * 8)
+            if self.elem == 8:
+                ctypes.memmove(out.ctypes.data + t.p0 * 3 * 8, t.rb.ptr, t.pn * 3 * 8)
+            else:  # widen f32 readback into the f64 host array (inside readback_s)
+                raw = (ctypes.c_char * (t.pn * 3 * 4)).from_address(t.rb.ptr.value)
+                out[t.p0 : t.p0 + t.pn] = np.frombuffer(raw, dtype="<f4").reshape(t.pn, 3)
         readback_s = time.perf_counter() - t1
         return {"dispatch_s": dispatch_s, "readback_s": readback_s, "out": out}
 
@@ -567,12 +626,14 @@ class UncertaintyRunner(VulkanStockRunner):
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="f64 Vulkan uncertainty stock quantiles; compares with quantiles.f64.")
+    ap = argparse.ArgumentParser(description="Vulkan uncertainty stock quantiles; compares with quantiles.f64.")
     ap.add_argument("--case-dir", type=Path, required=True)
     ap.add_argument("--device-match", default=None)
     ap.add_argument("--device-index", type=int, default=None)
     ap.add_argument("--tile-pixels", type=int, default=DEFAULT_TILE)
     ap.add_argument("--spv-dir", type=Path, default=DEFAULT_SPV_DIR)
+    ap.add_argument("--precision", choices=PRECISIONS, default="f64",
+                    help="f64 is authoritative and gated; f32 is reported as error and never gated")
     args = ap.parse_args(argv)
 
     case = load_case(args.case_dir)
@@ -581,20 +642,31 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("quantiles.f64 size does not match P")
     ref = ref.reshape(case.p, 3)
 
-    spv = xql.compile_shader(SHADER, args.spv_dir / "uncertainty.spv")
+    spv_name = "uncertainty.spv" if args.precision == "f64" else "uncertainty_f32.spv"
+    spv = compile_variant(args.precision, args.spv_dir / spv_name)
     try:
-        runner = UncertaintyRunner(spv, device_index=args.device_index, device_match=args.device_match, tile_pixels=args.tile_pixels)
+        runner = UncertaintyRunner(spv, device_index=args.device_index, device_match=args.device_match,
+                                   tile_pixels=args.tile_pixels, precision=args.precision)
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     try:
-        print(f"device: {runner.device_info['name']}")
+        print(f"device: {runner.device_info['name']} precision={args.precision}")
         up = runner.upload(case)
         for k, v in runner.mem_report.items():
             print(f"memory: {k}: {v}")
         q = runner.query(case.z_a, case.z_b)
     finally:
         runner.close()
+    if args.precision == "f32":
+        err = error_report(q["out"], ref)
+        print(
+            f"case={args.case_dir.name} P={case.p} N={case.n} precision=f32 "
+            f"max_abs_err={err['max_abs_err']:.3e} max_rel_err={err['max_rel_err']:.3e} "
+            f"nan_pattern_mismatches={err['nan_pattern_mismatches']} "
+            f"upload_s={up['upload_s']:.4f} dispatch_s={q['dispatch_s']:.4f} readback_s={q['readback_s']:.4f}"
+        )
+        return 0
     res = compare(q["out"], ref)
     print(
         f"case={args.case_dir.name} P={case.p} N={case.n} tiles={int(up['tiles'])} "
