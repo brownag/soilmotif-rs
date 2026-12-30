@@ -23,10 +23,9 @@
 //! 0–1 scale and may depend on the whole query, these functions are physical
 //! and query-independent.
 //!
-//! Extreme magnitudes are not guarded. If an intermediate value overflows, such
-//! as `bottom - top`, a depth divided by `length` or `width`, or
-//! `exp(-z / length)`, a result can be infinite, NaN or (for exponential and
-//! Gaussian means) the baseline, even when the true value is finite.
+//! Extreme magnitudes are not guarded. If any intermediate value overflows the
+//! `f64` range (magnitudes near 1e308), the result is unreliable: it can be
+//! non-finite, or finite but wrong, even when the true value is finite.
 
 use core::f64::consts::FRAC_1_SQRT_2;
 use libm::{erf, erfc, exp, expm1};

@@ -529,7 +529,7 @@ fn output_beyond_the_query_is_untouched() {
 }
 
 #[test]
-fn validation_order_reports_the_first_fault_in_the_table() {
+fn validation_reports_the_first_fault_in_documented_order() {
     let first = [0.0, 40.0];
     let second = [120.0, 60.0];
     for func in FUNCS {
@@ -704,7 +704,7 @@ fn invalid_rows_are_nan_only() {
 fn missing_rows_do_not_change_valid_results() {
     let valid_tops = [0.0, 40.0, 30.0, 90.0];
     let valid_bottoms = [120.0, 60.0, 90.0, 90.5];
-    // Interleave missing rows (NaN, infinite, reversed, zero thickness) with the valid ones.
+    // Interleave missing rows (NaN, infinite, reversed) with the valid ones.
     let tops = [
         f64::NAN,
         0.0,
