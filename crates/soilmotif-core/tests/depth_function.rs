@@ -794,3 +794,33 @@ fn missing_rows_do_not_change_valid_results() {
         }
     }
 }
+
+#[test]
+fn zero_amplitude_gives_baseline_when_the_exponential_overflows() {
+    // exp(-z / 1e-300) overflows to inf for z = -10, so only the amplitude guard keeps 0 * inf out.
+    let params = [30.0, 0.0, 1e-300];
+    let point = run(
+        Func::Evaluate,
+        DepthFunctionKind::Exponential,
+        &[-10.0],
+        &[],
+        &params,
+    )[0];
+    assert_eq!(point, 30.0);
+    let mean = run(
+        Func::Mean,
+        DepthFunctionKind::Exponential,
+        &[-10.0],
+        &[20.0],
+        &params,
+    )[0];
+    assert_eq!(mean, 30.0);
+    let integral = run(
+        Func::Integral,
+        DepthFunctionKind::Exponential,
+        &[-10.0],
+        &[20.0],
+        &params,
+    )[0];
+    assert_eq!(integral, 900.0);
+}
