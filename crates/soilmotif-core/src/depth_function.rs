@@ -388,7 +388,10 @@ fn mean_grad(kind: DepthFunctionKind, a: f64, b: f64, p: &[f64], r: &mut [f64]) 
                     - t * (1.0 / 3.0
                         - t * (1.0 / 8.0 - t * (1.0 / 30.0 - t * (1.0 / 144.0 - t / 840.0)))))
             } else {
-                (-expm1(-t) - t * exp(-t)) / t
+                // Guard: a zero decay factor makes the product 0, not inf * 0.
+                let decay = exp(-t);
+                let t_decay = if decay == 0.0 { 0.0 } else { t * decay };
+                (-expm1(-t) - t_decay) / t
             };
             r[0] = 1.0;
             r[1] = big_e * rr;

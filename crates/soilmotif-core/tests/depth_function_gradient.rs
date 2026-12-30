@@ -553,3 +553,126 @@ fn length_weighted_mean_gradient_recombines_across_a_split() {
         )
         .unwrap();
 }
+
+/// Bit-level check that a value is +0.0 (rejects -0.0 and NaN).
+fn assert_plus_zero(v: f64, ctx: &str) {
+    assert_eq!(v.to_bits(), 0.0_f64.to_bits(), "{ctx}: {v:?}");
+}
+
+#[test]
+fn mean_exponential_ratio_overflow_gives_zero_length_column() {
+    // h / length overflows, so exp(-t) == 0 and the decay product must be 0.
+    let mut out = [SENTINEL; 3];
+    interval_mean_param_gradient(Exponential, &[0.0], &[100.0], &[1.0, 2.0, 1e-307], &mut out)
+        .unwrap();
+    assert!(out.iter().all(|v| v.is_finite()), "{out:?}");
+    assert_eq!(out[0], 1.0);
+    assert_eq!(out[1], 0.0);
+    assert_plus_zero(out[2], "length column");
+}
+
+#[test]
+fn mean_exponential_zero_thickness_ratio_uses_unit_rate() {
+    // t underflows to 0: the rate factor is 1, not 0 / 0.
+    let g = mean_grad(Exponential, 0.0, 1e-320, &[1.0, 2.0, 1e10]);
+    assert_eq!(g[1], 1.0);
+    assert!(g[2].is_finite(), "{g:?}");
+}
+
+#[test]
+fn point_exponential_zero_factor_gives_zero_length_column() {
+    // z / length overflows, so e == 0 and the length column is exactly 0.
+    let g = point_grad(Exponential, 1.0, &[0.5, 2.0, 1e-310]);
+    assert_eq!(g[0], 1.0);
+    assert_plus_zero(g[1], "amplitude column");
+    assert_plus_zero(g[2], "length column");
+}
+
+#[test]
+fn point_exponential_zero_amplitude_gives_plus_zero_length_column() {
+    // The exponential factor is inf here, so 0 * inf would be NaN.
+    let g = point_grad(Exponential, -1e6, &[0.5, 0.0, 1.0]);
+    assert_eq!(g[1], f64::INFINITY);
+    assert_plus_zero(g[2], "length column");
+}
+
+#[test]
+fn mean_exponential_zero_factor_gives_zero_columns() {
+    // a / length overflows, so E == 0 and both columns are exactly 0.
+    let g = mean_grad(Exponential, 1.0, 2.0, &[0.5, 2.0, 1e-310]);
+    assert_plus_zero(g[1], "amplitude column");
+    assert_plus_zero(g[2], "length column");
+}
+
+#[test]
+fn mean_exponential_zero_amplitude_gives_plus_zero_length_column() {
+    // The exponential factor is inf here, so 0 * inf would be NaN.
+    let g = mean_grad(Exponential, -1e6, -1e6 + 1.0, &[0.5, 0.0, 1.0]);
+    assert_eq!(g[1], f64::INFINITY);
+    assert_plus_zero(g[2], "length column");
+}
+
+#[test]
+fn point_gaussian_zero_factor_gives_zero_scale_columns() {
+    // x overflows, so g == 0 and both scale columns are exactly 0.
+    let g = point_grad(Gaussian, 0.4, &[1.0, 2.0, 1e200, 1e-200]);
+    assert_eq!(g[0], 1.0);
+    assert_plus_zero(g[1], "amplitude column");
+    assert_plus_zero(g[2], "center column");
+    assert_plus_zero(g[3], "width column");
+}
+
+#[test]
+fn point_gaussian_zero_amplitude_gives_plus_zero_scale_columns() {
+    // x is negative on one side of the centre and positive on the other.
+    for z in [0.4 - 0.3, 0.4 + 0.3] {
+        let g = point_grad(Gaussian, z, &[1.0, 0.0, 0.4, 0.6]);
+        assert_plus_zero(g[2], &format!("center column at {z}"));
+        assert_plus_zero(g[3], &format!("width column at {z}"));
+    }
+}
+
+#[test]
+fn mean_gaussian_zero_amplitude_gives_plus_zero_scale_columns() {
+    for (a, b) in [(0.4 - 1.0, 0.4 - 0.5), (0.4 + 0.5, 0.4 + 1.0)] {
+        let g = mean_grad(Gaussian, a, b, &[1.0, 0.0, 0.4, 0.6]);
+        assert_plus_zero(g[2], &format!("center column on [{a}, {b}]"));
+        assert_plus_zero(g[3], &format!("width column on [{a}, {b}]"));
+    }
+}
+
+#[test]
+fn mean_gaussian_both_end_factors_zero_give_zero_columns() {
+    // Both ends are infinite in x, so both factors are 0 (t stays finite here).
+    let g = mean_grad(Gaussian, 0.0, 1.0, &[1.0, 2.0, 1e200, 1e-200]);
+    assert!(g.iter().all(|v| v.is_finite()), "{g:?}");
+    assert_eq!(g, vec![1.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn mean_gaussian_lower_end_factor_zero_alone() {
+    // xa is infinite and xb is not, so t = xb - xa is infinite; the limit is 0.
+    let g = mean_grad(Gaussian, -1e300, 1e-200, &[1.0, 2.0, 0.0, 1e-200]);
+    assert!(g.iter().all(|v| v.is_finite()), "{g:?}");
+    assert_eq!(g[1], 0.0);
+    assert_eq!(g[2], 0.0);
+    assert_eq!(g[3], 0.0);
+}
+
+#[test]
+fn mean_gaussian_upper_end_factor_zero_alone() {
+    // xb is infinite and xa is not, so t is infinite; the limit is 0.
+    let g = mean_grad(Gaussian, -1e-200, 1e300, &[1.0, 2.0, 0.0, 1e-200]);
+    assert!(g.iter().all(|v| v.is_finite()), "{g:?}");
+    assert_eq!(g[1], 0.0);
+    assert_eq!(g[2], 0.0);
+    assert_eq!(g[3], 0.0);
+}
+
+#[test]
+fn mean_gaussian_series_zero_factor_gives_zero_columns() {
+    // t = 1e-5 uses the series; the midpoint overflows x, so g == 0.
+    let g = mean_grad(Gaussian, 0.0, 1e-205, &[1.0, 2.0, 1e200, 1e-200]);
+    assert!(g.iter().all(|v| v.is_finite()), "{g:?}");
+    assert_eq!(g, vec![1.0, 0.0, 0.0, 0.0]);
+}
