@@ -19,8 +19,15 @@
 //! `0.0`. Parameter and buffer errors fail the whole call before any write.
 //! Callers track profile limits and missing coverage themselves.
 //!
-//! Unlike [`crate::shape`], which normalizes a shape to 0–1 and may depend on
-//! the whole query, these functions are physical and query-independent.
+//! Unlike the normalized curve families in [`crate::shape`], which work on a
+//! 0–1 scale and may depend on the whole query, these functions are physical
+//! and query-independent.
+//!
+//! Extreme magnitudes are not guarded. If `bottom - top` overflows (limits near
+//! 1e308), exponential and Gaussian means can return the baseline or NaN, and
+//! integrals can be NaN or infinite. If `exp(-z / length)` overflows, the
+//! exponential result is infinite even when a tiny amplitude would bring it
+//! back into range.
 
 use core::f64::consts::FRAC_1_SQRT_2;
 use libm::{erf, erfc, exp, expm1};
