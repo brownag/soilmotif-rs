@@ -11,6 +11,7 @@ from soilmotif_ref import golden
 
 GOLDEN_DIR = Path(__file__).resolve().parents[2] / "tests" / "golden"
 CSV_PATH = GOLDEN_DIR / "motif_reference.csv"
+# Reference values from a separate study, copied unmodified.
 CSV_SHA256 = "7df3b29f255fbe7883b3713d5deb89f37a57b307101031460bc747e3b7cda93c"
 IN_SCOPE = {"M0", "M1", "M2", "M3", "M5", "M6"}
 
@@ -143,6 +144,8 @@ def test_empty_query_checks_parameters_then_succeeds(kind, params):
     (df.evaluate, ("exponential", [0.0], [5.0, 40.0])),
     (df.interval_mean, ("linear", [0.0], [1.0], [1.0])),
     (df.interval_integral, ("linear", [0.0, 1.0], [1.0], [1.0, 0.0])),
+    (df.interval_mean, ("linear", [0.0], [1.0, 2.0], [1.0, 0.0])),
+    (df.interval_integral, ("linear", [0.0], [1.0, 2.0], [1.0, 0.0])),
     (df.evaluate, ("linear", [0.0], [math.nan, 1.0])),
     (df.evaluate, ("gaussian", [0.0], [5.0, 40.0, 60.0, math.inf])),
     (df.evaluate, ("exponential", [0.0], [5.0, 40.0, 0.0])),

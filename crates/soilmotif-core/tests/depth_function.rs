@@ -434,12 +434,17 @@ fn wrong_dimensions_are_rejected() {
                 assert_all_sentinel(&out, "out after dimension error");
             }
         }
-        // `tops` and `bottoms` differ in length.
+        // `tops` and `bottoms` differ in length, in either direction.
         for func in [Func::Mean, Func::Integral] {
             let mut out = [SENTINEL; 4];
             let result = call(func, kind, &[0.0, 40.0], &[120.0], &params, &mut out);
             assert_eq!(result, Err(DepthFunctionError::InvalidDimensions));
-            assert_all_sentinel(&out, "out after length mismatch");
+            assert_all_sentinel(&out, "out after tops-longer mismatch");
+
+            let mut out = [SENTINEL; 4];
+            let result = call(func, kind, &[0.0], &[120.0, 60.0], &params, &mut out);
+            assert_eq!(result, Err(DepthFunctionError::InvalidDimensions));
+            assert_all_sentinel(&out, "out after bottoms-longer mismatch");
         }
     }
 }
