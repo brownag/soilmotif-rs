@@ -3,6 +3,79 @@
   "generated_by": "soilmotif_ref.depth_functions",
   "cases": [
     {
+      "name": "uniform_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "constant",
+        "params": [
+          30
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        30.0,
+        30.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "uniform_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "constant",
+        "params": [
+          30
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        3600.0,
+        2.999999992425728e-05
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "uniform_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "constant",
+        "params": [
+          30
+        ],
+        "depths": [
+          0,
+          40,
+          120
+        ]
+      },
+      "expected": [
+        30.0,
+        30.0,
+        30.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
       "name": "long_length_interval_mean",
       "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
       "function": "interval_mean",

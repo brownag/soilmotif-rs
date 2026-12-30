@@ -70,6 +70,8 @@ def test_committed_golden_matches_fresh_cases():
     committed = golden.load_golden("depth_functions")
     fresh = df._golden_cases()
     assert [case["name"] for case in committed["cases"]] == [case["name"] for case in fresh]
+    evaluated = {case["inputs"]["kind"] for case in committed["cases"] if case["function"] == "evaluate"}
+    assert evaluated == set(df._PARAM_COUNTS)
     for stored, new in zip(committed["cases"], fresh):
         assert stored["function"] == new["function"]
         assert stored["inputs"] == new["inputs"]

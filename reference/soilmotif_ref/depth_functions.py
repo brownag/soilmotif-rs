@@ -127,6 +127,8 @@ _TAIL = {"rtol": 1e-10, "atol": 0.0}
 
 # (label, kind, params, intervals, depths, tolerance)
 _TABLE = [
+    ("uniform", "constant", [30],
+     [(0, 120), (40, 40.000001)], [0, 40, 120], _STANDARD),
     ("long_length", "exponential", [5, 40, 1e6],
      [(0, 120), (40, 40.000001)], [0, 40, 120], _STANDARD),
     ("short_length", "exponential", [5, 40, 0.01],
