@@ -124,6 +124,52 @@ pub fn interval_integral(
     Ok(())
 }
 
+/// Parameter gradients of [`evaluate`] at `depths`.
+///
+/// Layout is point-major: the derivative of row `i` with respect to parameter
+/// `j` is `out_grad[i * parameter_count + j]` (see `shape::jacobian_index`).
+/// Only `out_grad[..depths.len() * parameter_count]` is written. A NaN or
+/// infinite depth gives `NaN` in all of that row's columns. On `Err` nothing
+/// is written. Checks and their order match [`evaluate`].
+pub fn evaluate_param_gradient(
+    kind: DepthFunctionKind,
+    depths: &[f64],
+    params: &[f64],
+    out_grad: &mut [f64],
+) -> Result<(), DepthFunctionError> {
+    validate_params(kind, params)?;
+    let p = kind.parameter_count();
+    let n = grad_block(depths.len(), p, out_grad.len())?;
+    for (row, &z) in out_grad[..n].chunks_exact_mut(p).zip(depths) {
+        point_grad(kind, z, params, row);
+    }
+    Ok(())
+}
+
+/// Parameter gradients of [`interval_mean`] over `[tops[i], bottoms[i]]`.
+///
+/// Layout and errors as in [`evaluate_param_gradient`]. A row with a
+/// non-finite top or bottom, or `top >= bottom` (so a zero-thickness interval),
+/// gives `NaN` in all of its columns.
+pub fn interval_mean_param_gradient(
+    kind: DepthFunctionKind,
+    tops: &[f64],
+    bottoms: &[f64],
+    params: &[f64],
+    out_grad: &mut [f64],
+) -> Result<(), DepthFunctionError> {
+    if tops.len() != bottoms.len() {
+        return Err(DepthFunctionError::InvalidDimensions);
+    }
+    validate_params(kind, params)?;
+    let p = kind.parameter_count();
+    let n = grad_block(tops.len(), p, out_grad.len())?;
+    for ((row, &a), &b) in out_grad[..n].chunks_exact_mut(p).zip(tops).zip(bottoms) {
+        mean_grad(kind, a, b, params, row);
+    }
+    Ok(())
+}
+
 fn check_intervals(
     kind: DepthFunctionKind,
     tops: &[f64],
@@ -145,6 +191,15 @@ fn validate(
     query_len: usize,
     out_len: usize,
 ) -> Result<(), DepthFunctionError> {
+    validate_params(kind, params)?;
+    if out_len < query_len {
+        return Err(DepthFunctionError::OutputCapacityExceeded);
+    }
+    Ok(())
+}
+
+/// Parameter checks shared by values and gradients: count, finite, scale.
+fn validate_params(kind: DepthFunctionKind, params: &[f64]) -> Result<(), DepthFunctionError> {
     if params.len() != kind.parameter_count() {
         return Err(DepthFunctionError::InvalidDimensions);
     }
@@ -159,10 +214,16 @@ fn validate(
     if scale.is_some_and(|s| s <= 0.0) {
         return Err(DepthFunctionError::InvalidScale);
     }
-    if out_len < query_len {
-        return Err(DepthFunctionError::OutputCapacityExceeded);
-    }
     Ok(())
+}
+
+/// Length of the gradient block for `rows` rows of `p` parameters, checked
+/// against `out_len`.
+fn grad_block(rows: usize, p: usize, out_len: usize) -> Result<usize, DepthFunctionError> {
+    match rows.checked_mul(p) {
+        Some(n) if n <= out_len => Ok(n),
+        _ => Err(DepthFunctionError::OutputCapacityExceeded),
+    }
 }
 
 fn point(kind: DepthFunctionKind, z: f64, p: &[f64]) -> f64 {
@@ -227,12 +288,17 @@ fn gaussian_mean(a: f64, b: f64, p: &[f64]) -> f64 {
     if amplitude == 0.0 {
         return baseline;
     }
+    baseline + amplitude * gaussian_unit_mean(a, b, center, width)
+}
+
+/// Mean of `exp(-x*x/2)` over `[a, b]` with `x = (z - center) / width`.
+fn gaussian_unit_mean(a: f64, b: f64, center: f64, width: f64) -> f64 {
     let t = (b - a) / width;
     let mid = 0.5 * a + 0.5 * b;
     // Below 1e-2 the erf difference loses precision for thin intervals, so the
     // series is used there. Its absolute truncation error is negligible below the
     // switch; the relative error grows in the far tail.
-    let u = if t < 1e-2 {
+    if t < 1e-2 {
         let x = (mid - center) / width;
         let g = exp(-0.5 * x * x);
         if g == 0.0 {
@@ -255,6 +321,129 @@ fn gaussian_mean(a: f64, b: f64, p: &[f64]) -> f64 {
             erf(upper) - erf(lower)
         };
         SQRT_PI_OVER_2 * d / t
-    };
-    baseline + amplitude * u
+    }
+}
+
+/// Parameter gradient of the point value at `z`, written to `r` (length `p`).
+fn point_grad(kind: DepthFunctionKind, z: f64, p: &[f64], r: &mut [f64]) {
+    if !z.is_finite() {
+        r.fill(f64::NAN);
+        return;
+    }
+    match kind {
+        DepthFunctionKind::Constant => r[0] = 1.0,
+        DepthFunctionKind::Linear => {
+            r[0] = 1.0;
+            r[1] = z;
+        }
+        DepthFunctionKind::Exponential => {
+            let e = exp(-z / p[2]);
+            r[0] = 1.0;
+            r[1] = e;
+            // Guard: an exactly zero factor makes the length column zero, not 0 * inf.
+            r[2] = if e == 0.0 || p[1] == 0.0 {
+                0.0
+            } else {
+                p[1] * e * (z / p[2]) / p[2]
+            };
+        }
+        DepthFunctionKind::Gaussian => {
+            let x = (z - p[2]) / p[3];
+            let g = exp(-0.5 * x * x);
+            r[0] = 1.0;
+            r[1] = g;
+            // Guard: a zero bell factor makes the scale columns zero, not 0 * inf.
+            if g == 0.0 || p[1] == 0.0 {
+                r[2] = 0.0;
+                r[3] = 0.0;
+            } else {
+                r[2] = p[1] * g * x / p[3];
+                r[3] = p[1] * g * x * x / p[3];
+            }
+        }
+    }
+}
+
+/// Parameter gradient of the interval mean over `[a, b]`, written to `r`
+/// (length `p`). Rows with no valid mean are `NaN`.
+fn mean_grad(kind: DepthFunctionKind, a: f64, b: f64, p: &[f64], r: &mut [f64]) {
+    if !(a.is_finite() && b.is_finite()) || a >= b {
+        r.fill(f64::NAN);
+        return;
+    }
+    match kind {
+        DepthFunctionKind::Constant => r[0] = 1.0,
+        DepthFunctionKind::Linear => {
+            r[0] = 1.0;
+            r[1] = 0.5 * a + 0.5 * b;
+        }
+        DepthFunctionKind::Exponential => {
+            let (amplitude, length) = (p[1], p[2]);
+            let t = (b - a) / length;
+            let rr = if t == 0.0 { 1.0 } else { -expm1(-t) / t };
+            let big_e = exp(-a / length);
+            // s = (1 - e^-t (1 + t)) / t, by series below the switch.
+            let s = if t < 1e-2 {
+                t * (0.5
+                    - t * (1.0 / 3.0
+                        - t * (1.0 / 8.0 - t * (1.0 / 30.0 - t * (1.0 / 144.0 - t / 840.0)))))
+            } else {
+                (-expm1(-t) - t * exp(-t)) / t
+            };
+            r[0] = 1.0;
+            r[1] = big_e * rr;
+            // Guard: an exactly zero factor makes the length column zero.
+            r[2] = if big_e == 0.0 || amplitude == 0.0 {
+                0.0
+            } else {
+                amplitude * big_e * ((a / length) * rr + s) / length
+            };
+        }
+        DepthFunctionKind::Gaussian => {
+            let (amplitude, center, width) = (p[1], p[2], p[3]);
+            let t = (b - a) / width;
+            let u = gaussian_unit_mean(a, b, center, width);
+            let (uc, uw) = if t < 1e-2 {
+                let mid = 0.5 * a + 0.5 * b;
+                let x = (mid - center) / width;
+                let g = exp(-0.5 * x * x);
+                if g == 0.0 {
+                    (0.0, 0.0)
+                } else {
+                    let (y, t2) = (x * x, t * t);
+                    let uc = g
+                        * x
+                        * (1.0
+                            + (y - 3.0) * t2 / 24.0
+                            + (y * y - 10.0 * y + 15.0) * t2 * t2 / 1920.0);
+                    let uw = g
+                        * (y + (y * y - 5.0 * y + 2.0) * t2 / 24.0
+                            + (y * y * y - 14.0 * y * y + 39.0 * y - 12.0) * t2 * t2 / 1920.0);
+                    (uc, uw)
+                }
+            } else {
+                let xa = (a - center) / width;
+                let xb = (b - center) / width;
+                let ga = exp(-0.5 * xa * xa);
+                let gb = exp(-0.5 * xb * xb);
+                // Guards, separately for each end: a zero factor gives a zero product.
+                let pa = if ga == 0.0 { 0.0 } else { xa * ga };
+                let pb = if gb == 0.0 { 0.0 } else { xb * gb };
+                ((ga - gb) / t, u - (pb - pa) / t)
+            };
+            r[0] = 1.0;
+            r[1] = u;
+            // Guard: the scale columns are exactly zero when the amplitude is zero.
+            r[2] = if amplitude == 0.0 {
+                0.0
+            } else {
+                amplitude * uc / width
+            };
+            r[3] = if amplitude == 0.0 {
+                0.0
+            } else {
+                amplitude * uw / width
+            };
+        }
+    }
 }
