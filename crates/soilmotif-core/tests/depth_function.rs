@@ -460,6 +460,32 @@ fn tiny_scales_give_baseline() {
 }
 
 #[test]
+fn underflowing_thickness_gives_the_surface_value() {
+    // h / length underflows to 0, so the exponential mean takes the r = 1 branch.
+    let mean = run(
+        Func::Mean,
+        DepthFunctionKind::Exponential,
+        &[0.0],
+        &[5e-324],
+        &[5.0, 40.0, 30.0],
+    )[0];
+    assert_eq!(mean, 45.0);
+}
+
+#[test]
+fn midpoint_of_extreme_limits_does_not_overflow() {
+    // a + b overflows to inf; the midpoint form 0.5 * a + 0.5 * b stays finite.
+    let mean = run(
+        Func::Mean,
+        DepthFunctionKind::Linear,
+        &[1e308],
+        &[1.5e308],
+        &[0.0, 1e-300],
+    )[0];
+    assert!((mean - 1.25e8).abs() <= 1e-12 * 1.25e8, "{mean}");
+}
+
+#[test]
 fn far_center_gives_exact_baseline() {
     let params = [10.0, 40.0, 1e200, 10.0];
     let mean = run(
@@ -718,35 +744,67 @@ fn invalid_rows_are_nan_only() {
         );
 
         // Intervals: non-finite tops and bottoms, top > bottom, zero thickness, valid.
-        let tops = [f64::NAN, 0.0, f64::NEG_INFINITY, 60.0, 40.0, 0.0, 0.0];
-        let bottoms = [50.0, inf, 0.0, 40.0, 40.0, 120.0, f64::NAN];
+        // Row 4 is zero thickness (integral 0.0), row 5 is valid, all others are NaN.
+        let tops = [
+            f64::NAN,
+            0.0,
+            f64::NEG_INFINITY,
+            60.0,
+            40.0,
+            0.0,
+            0.0,
+            inf,
+            0.0,
+            inf,
+        ];
+        let bottoms = [
+            50.0,
+            inf,
+            0.0,
+            40.0,
+            40.0,
+            120.0,
+            f64::NAN,
+            50.0,
+            f64::NEG_INFINITY,
+            inf,
+        ];
+        let valid = 5;
         let means = run(Func::Mean, kind, &tops, &bottoms, &params);
-        assert!(
-            means[..5].iter().chain([&means[6]]).all(|v| v.is_nan()),
-            "{kind:?} means {means:?}"
-        );
+        for (i, mean) in means.iter().enumerate() {
+            if i != valid {
+                assert!(mean.is_nan(), "{kind:?} mean row {i}: {mean}");
+            }
+        }
         assert_same_bits(
-            &means[5..6],
-            &run(Func::Mean, kind, &tops[5..6], &bottoms[5..6], &params),
+            &means[valid..=valid],
+            &run(
+                Func::Mean,
+                kind,
+                &tops[valid..=valid],
+                &bottoms[valid..=valid],
+                &params,
+            ),
             "valid mean",
         );
 
         let integrals = run(Func::Integral, kind, &tops, &bottoms, &params);
-        assert!(
-            integrals[..4]
-                .iter()
-                .chain([&integrals[6]])
-                .all(|v| v.is_nan()),
-            "{kind:?} integrals {integrals:?}"
-        );
-        assert_eq!(
-            integrals[4].to_bits(),
-            0.0_f64.to_bits(),
-            "zero thickness integral"
-        );
+        for (i, integral) in integrals.iter().enumerate() {
+            match i {
+                4 => assert_eq!(integral.to_bits(), 0.0_f64.to_bits(), "zero thickness"),
+                _ if i == valid => {}
+                _ => assert!(integral.is_nan(), "{kind:?} integral row {i}: {integral}"),
+            }
+        }
         assert_same_bits(
-            &integrals[5..6],
-            &run(Func::Integral, kind, &tops[5..6], &bottoms[5..6], &params),
+            &integrals[valid..=valid],
+            &run(
+                Func::Integral,
+                kind,
+                &tops[valid..=valid],
+                &bottoms[valid..=valid],
+                &params,
+            ),
             "valid integral",
         );
     }
