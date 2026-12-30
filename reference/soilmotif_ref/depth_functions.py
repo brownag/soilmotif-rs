@@ -108,7 +108,10 @@ def interval_mean(kind, tops, bottoms, params):
     """Mean over each interval; missing or reversed rows give NaN for that row only."""
     p = _params(kind, params, tops, bottoms)
     return np.array(
-        [_interval_row(kind, float(a), float(b), p, False) for a, b in zip(tops, bottoms)],
+        [
+            _interval_row(kind, float(a), float(b), p, False)
+            for a, b in zip(tops, bottoms, strict=True)
+        ],
         dtype=np.float64,
     )
 
@@ -117,7 +120,10 @@ def interval_integral(kind, tops, bottoms, params):
     """Integral over each interval, computed as mean * (bottom - top)."""
     p = _params(kind, params, tops, bottoms)
     return np.array(
-        [_interval_row(kind, float(a), float(b), p, True) for a, b in zip(tops, bottoms)],
+        [
+            _interval_row(kind, float(a), float(b), p, True)
+            for a, b in zip(tops, bottoms, strict=True)
+        ],
         dtype=np.float64,
     )
 
