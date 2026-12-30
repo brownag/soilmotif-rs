@@ -16,4 +16,4 @@ Only decisions that are costly to reverse. Each record states the decision and i
 | [0010](0010-core-csr-batch-api-and-zero-copy-arrow-adapter.md) | Core CSR Batch API with Zero-Copy Flat-Table Arrow Adapter | Proposed | 2026-12-13 | - | - |
 | [0011](0011-per-crate-msrv-with-fallback-resolver.md) | Per-Crate MSRV Policy with MSRV-Aware Fallback Resolution | Proposed | 2026-12-13 | - | - |
 | [0012](0012-uncertainty-bayesian-ownership-boundary.md) | Uncertainty, Bootstrap, and Bayesian Ownership Boundary and G42 Draw Contract | Accepted | 2026-12-27 | - | - |
-| [0013](0013-physical-depth-functions.md) | Physical Depth Functions Are a Separate API from Normalized Shapes | Proposed | 2026-12-30 | - | - |
+| [0013](0013-physical-depth-functions.md) | Physical Depth Functions Are the Base; Normalization Is a Separate Step | Proposed | 2026-12-30 | - | - |
