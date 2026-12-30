@@ -23,11 +23,10 @@
 //! 0–1 scale and may depend on the whole query, these functions are physical
 //! and query-independent.
 //!
-//! Extreme magnitudes are not guarded. If `bottom - top` overflows (limits near
-//! 1e308), exponential and Gaussian means can return the baseline or NaN, and
-//! integrals can be NaN or infinite. If `exp(-z / length)` overflows, the
-//! exponential result is infinite even when a tiny amplitude would bring it
-//! back into range.
+//! Extreme magnitudes are not guarded. If an intermediate value overflows, such
+//! as `bottom - top`, a depth divided by `length` or `width`, or
+//! `exp(-z / length)`, a result can be infinite, NaN or (for exponential and
+//! Gaussian means) the baseline, even when the true value is finite.
 
 use core::f64::consts::FRAC_1_SQRT_2;
 use libm::{erf, erfc, exp, expm1};
@@ -232,7 +231,8 @@ fn gaussian_mean(a: f64, b: f64, p: &[f64]) -> f64 {
     let t = (b - a) / width;
     let mid = 0.5 * a + 0.5 * b;
     // Below 1e-2 the erf difference loses precision for thin intervals, so the
-    // series is used there; its truncation error is negligible below the switch.
+    // series is used there. Its absolute truncation error is negligible below the
+    // switch; the relative error grows in the far tail.
     let u = if t < 1e-2 {
         let x = (mid - center) / width;
         let g = exp(-0.5 * x * x);
