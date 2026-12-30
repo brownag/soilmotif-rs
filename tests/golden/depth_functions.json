@@ -1,0 +1,1011 @@
+{
+  "module": "depth_functions",
+  "generated_by": "soilmotif_ref.depth_functions",
+  "cases": [
+    {
+      "name": "long_length_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          1000000.0
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        44.997600095997115,
+        44.99840003197958
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "long_length_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          1000000.0
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        5399.712011519654,
+        4.499839991836954e-05
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "long_length_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          1000000.0
+        ],
+        "depths": [
+          0,
+          40,
+          120
+        ]
+      },
+      "expected": [
+        45.0,
+        44.99840003199957,
+        44.99520028798848
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "short_length_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          0.01
+        ],
+        "tops": [
+          0,
+          0,
+          60
+        ],
+        "bottoms": [
+          120,
+          0.005,
+          120
+        ]
+      },
+      "expected": [
+        5.003333333333333,
+        36.47754722298933,
+        5.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "short_length_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          0.01
+        ],
+        "tops": [
+          0,
+          0,
+          60
+        ],
+        "bottoms": [
+          120,
+          0.005,
+          120
+        ]
+      },
+      "expected": [
+        600.4,
+        0.18238773611494666,
+        300.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "short_length_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          0.01
+        ],
+        "depths": [
+          0,
+          0.005,
+          30,
+          60,
+          120
+        ]
+      },
+      "expected": [
+        45.0,
+        29.261226388505335,
+        5.0,
+        5.0,
+        5.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_amplitude_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          50,
+          -40,
+          30
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        40.18315638888735,
+        39.456114651102354
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_amplitude_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          50,
+          -40,
+          30
+        ],
+        "tops": [
+          0,
+          40
+        ],
+        "bottoms": [
+          120,
+          40.000001
+        ]
+      },
+      "expected": [
+        4821.9787666664815,
+        3.9456114551485244e-05
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_amplitude_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          50,
+          -40,
+          30
+        ],
+        "depths": [
+          0,
+          40,
+          120
+        ]
+      },
+      "expected": [
+        10.0,
+        39.45611447537093,
+        49.26737444445063
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "above_surface_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          30
+        ],
+        "tops": [
+          -10
+        ],
+        "bottoms": [
+          20
+        ]
+      },
+      "expected": [
+        40.2878122421399
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "above_surface_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          30
+        ],
+        "tops": [
+          -10
+        ],
+        "bottoms": [
+          20
+        ]
+      },
+      "expected": [
+        1208.634367264197
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "above_surface_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          5,
+          40,
+          30
+        ],
+        "depths": [
+          -10,
+          0,
+          20
+        ]
+      },
+      "expected": [
+        60.82449700344358,
+        45.0,
+        25.536684761303682
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "narrow_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          0.01
+        ],
+        "tops": [
+          0,
+          59.99,
+          0
+        ],
+        "bottoms": [
+          120,
+          60.01,
+          30
+        ]
+      },
+      "expected": [
+        10.008355427582105,
+        44.224975675693166,
+        10.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "narrow_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          0.01
+        ],
+        "tops": [
+          0,
+          59.99,
+          0
+        ],
+        "bottoms": [
+          120,
+          60.01,
+          30
+        ]
+      },
+      "expected": [
+        1201.0026513098526,
+        0.8844995135136874,
+        300.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "narrow_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          0.01
+        ],
+        "depths": [
+          0,
+          59.99,
+          60,
+          60.01,
+          120
+        ]
+      },
+      "expected": [
+        10.0,
+        34.26122638851017,
+        50.0,
+        34.26122638851017,
+        10.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "wide_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          1000000.0
+        ],
+        "tops": [
+          0
+        ],
+        "bottoms": [
+          120
+        ]
+      },
+      "expected": [
+        49.99999997599999
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "wide_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          1000000.0
+        ],
+        "tops": [
+          0
+        ],
+        "bottoms": [
+          120
+        ]
+      },
+      "expected": [
+        5999.999997119999
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "wide_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          1000000.0
+        ],
+        "depths": [
+          0,
+          60,
+          120
+        ]
+      },
+      "expected": [
+        49.999999928,
+        50.0,
+        49.999999928
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_below_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          150,
+          10
+        ],
+        "tops": [
+          0,
+          100
+        ],
+        "bottoms": [
+          120,
+          120
+        ]
+      },
+      "expected": [
+        10.011278975246508,
+        10.067659480900353
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_below_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          150,
+          10
+        ],
+        "tops": [
+          0,
+          100
+        ],
+        "bottoms": [
+          120,
+          120
+        ]
+      },
+      "expected": [
+        1201.353477029581,
+        201.35318961800706
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_below_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          150,
+          10
+        ],
+        "depths": [
+          0,
+          100,
+          120,
+          150
+        ]
+      },
+      "expected": [
+        10.0,
+        10.000149066126884,
+        10.444359861529692,
+        50.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_above_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          -5,
+          -20,
+          15
+        ],
+        "tops": [
+          0
+        ],
+        "bottoms": [
+          120
+        ]
+      },
+      "expected": [
+        9.857104611044724
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_above_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          -5,
+          -20,
+          15
+        ],
+        "tops": [
+          0
+        ],
+        "bottoms": [
+          120
+        ]
+      },
+      "expected": [
+        1182.852553325367
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "center_above_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          -5,
+          -20,
+          15
+        ],
+        "depths": [
+          0,
+          60,
+          120
+        ]
+      },
+      "expected": [
+        7.944438547464063,
+        9.999996670819264,
+        10.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "thin_formula_switch_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          10
+        ],
+        "tops": [
+          60,
+          60,
+          90,
+          90
+        ],
+        "bottoms": [
+          60.099,
+          60.101,
+          90.099,
+          90.101
+        ]
+      },
+      "expected": [
+        49.999346609605844,
+        49.999319943739245,
+        10.437818864227296,
+        10.437687906280006
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "thin_formula_switch_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          10
+        ],
+        "tops": [
+          60,
+          60,
+          90,
+          90
+        ],
+        "bottoms": [
+          60.099,
+          60.101,
+          90.099,
+          90.101
+        ]
+      },
+      "expected": [
+        4.949935314350811,
+        5.049931314317618,
+        1.0333440675585415,
+        1.054206478534271
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "thin_formula_switch_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          10,
+          40,
+          60,
+          10
+        ],
+        "depths": [
+          60,
+          60.099,
+          60.101,
+          90
+        ]
+      },
+      "expected": [
+        50.0,
+        49.998039848029016,
+        49.99795985202931,
+        10.444359861529692
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_line_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "linear",
+        "params": [
+          -3,
+          -0.25
+        ],
+        "tops": [
+          -10,
+          0
+        ],
+        "bottoms": [
+          20,
+          120
+        ]
+      },
+      "expected": [
+        -4.25,
+        -18.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_line_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "linear",
+        "params": [
+          -3,
+          -0.25
+        ],
+        "tops": [
+          -10,
+          0
+        ],
+        "bottoms": [
+          20,
+          120
+        ]
+      },
+      "expected": [
+        -127.5,
+        -2160.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "negative_line_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "linear",
+        "params": [
+          -3,
+          -0.25
+        ],
+        "depths": [
+          -10,
+          0,
+          20,
+          120
+        ]
+      },
+      "expected": [
+        -0.5,
+        -3.0,
+        -8.0,
+        -33.0
+      ],
+      "rtol": 1e-12,
+      "atol": 1e-12
+    },
+    {
+      "name": "gaussian_tails_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "tops": [
+          6,
+          -7,
+          20,
+          6,
+          6
+        ],
+        "bottoms": [
+          7,
+          -6,
+          21,
+          6.00011,
+          6.011
+        ]
+      },
+      "expected": [
+        2.4698004721443633e-09,
+        2.4698004721443633e-09,
+        6.902312065184184e-89,
+        1.522495492621242e-08,
+        1.473797499703543e-08
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    },
+    {
+      "name": "gaussian_tails_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "tops": [
+          6,
+          -7,
+          20,
+          6,
+          6
+        ],
+        "bottoms": [
+          7,
+          -6,
+          21,
+          6.00011,
+          6.011
+        ]
+      },
+      "expected": [
+        2.4698004721443633e-09,
+        2.4698004721443633e-09,
+        6.902312065184184e-89,
+        1.6747450418875765e-12,
+        1.621177249673915e-10
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    },
+    {
+      "name": "gaussian_tails_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "gaussian",
+        "params": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "depths": [
+          0,
+          6,
+          7,
+          20
+        ]
+      },
+      "expected": [
+        1.0,
+        1.522997974471263e-08,
+        2.289734845645553e-11,
+        1.3838965267367376e-87
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    },
+    {
+      "name": "exponential_tail_interval_mean",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_mean",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          0,
+          1,
+          1
+        ],
+        "tops": [
+          50,
+          300
+        ],
+        "bottoms": [
+          60,
+          301
+        ]
+      },
+      "expected": [
+        1.928662282856291e-23,
+        3.2542832015523815e-131
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    },
+    {
+      "name": "exponential_tail_interval_integral",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "interval_integral",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          0,
+          1,
+          1
+        ],
+        "tops": [
+          50,
+          300
+        ],
+        "bottoms": [
+          60,
+          301
+        ]
+      },
+      "expected": [
+        1.928662282856291e-22,
+        3.2542832015523815e-131
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    },
+    {
+      "name": "exponential_tail_evaluate",
+      "spec_ref": "doi:10.1007/978-3-319-28295-4_14 section 14.2.8",
+      "function": "evaluate",
+      "inputs": {
+        "kind": "exponential",
+        "params": [
+          0,
+          1,
+          1
+        ],
+        "depths": [
+          50,
+          60,
+          300,
+          301
+        ]
+      },
+      "expected": [
+        1.9287498479639178e-22,
+        8.75651076269652e-27,
+        5.148200222412013e-131,
+        1.8939170208596268e-131
+      ],
+      "rtol": 1e-10,
+      "atol": 0.0
+    }
+  ]
+}
