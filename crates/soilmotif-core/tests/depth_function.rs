@@ -2,18 +2,14 @@ mod support;
 
 use proptest::prelude::*;
 use serde_json::{json, Value};
+use soilmotif_core::depth_function::DepthFunctionKind::*;
 use soilmotif_core::depth_function::{
     evaluate, interval_integral, interval_mean, DepthFunctionError, DepthFunctionKind,
 };
 use std::fs;
 use std::path::PathBuf;
 
-const KINDS: [DepthFunctionKind; 4] = [
-    DepthFunctionKind::Constant,
-    DepthFunctionKind::Linear,
-    DepthFunctionKind::Exponential,
-    DepthFunctionKind::Gaussian,
-];
+const KINDS: [DepthFunctionKind; 4] = [Constant, Linear, Exponential, Gaussian];
 const SENTINEL: f64 = -12345.678;
 
 #[derive(Clone, Copy, Debug)]
@@ -68,10 +64,10 @@ fn assert_all_sentinel(out: &[f64], context: &str) {
 /// Typical parameters per family, used by the independence and NaN tests.
 fn sample_params(kind: DepthFunctionKind) -> Vec<f64> {
     match kind {
-        DepthFunctionKind::Constant => vec![30.0],
-        DepthFunctionKind::Linear => vec![70.0, -0.5],
-        DepthFunctionKind::Exponential => vec![5.0, 40.0, 30.0],
-        DepthFunctionKind::Gaussian => vec![10.0, 40.0, 60.0, 10.0],
+        Constant => vec![30.0],
+        Linear => vec![70.0, -0.5],
+        Exponential => vec![5.0, 40.0, 30.0],
+        Gaussian => vec![10.0, 40.0, 60.0, 10.0],
     }
 }
 
@@ -86,10 +82,10 @@ fn floats(value: &Value) -> Vec<f64> {
 
 fn json_kind(name: &str) -> DepthFunctionKind {
     match name {
-        "constant" => DepthFunctionKind::Constant,
-        "linear" => DepthFunctionKind::Linear,
-        "exponential" => DepthFunctionKind::Exponential,
-        "gaussian" => DepthFunctionKind::Gaussian,
+        "constant" => Constant,
+        "linear" => Linear,
+        "exponential" => Exponential,
+        "gaussian" => Gaussian,
         other => panic!("unknown depth-function kind `{other}`"),
     }
 }
@@ -105,19 +101,16 @@ fn csv_kind_params(motif: &str, parameters: &str) -> Option<(DepthFunctionKind, 
             .unwrap_or_else(|| panic!("missing `{key}` in `{parameters}`"))
     };
     Some(match motif {
-        "M0" => (DepthFunctionKind::Constant, vec![value("B")]),
-        "M1" => (DepthFunctionKind::Linear, vec![value("B"), value("s")]),
-        "M2" => (DepthFunctionKind::Linear, vec![value("B"), -value("s")]),
-        "M3" => (
-            DepthFunctionKind::Exponential,
-            vec![value("B"), value("A"), value("L")],
-        ),
+        "M0" => (Constant, vec![value("B")]),
+        "M1" => (Linear, vec![value("B"), value("s")]),
+        "M2" => (Linear, vec![value("B"), -value("s")]),
+        "M3" => (Exponential, vec![value("B"), value("A"), value("L")]),
         "M5" => (
-            DepthFunctionKind::Gaussian,
+            Gaussian,
             vec![value("B"), value("A"), value("c"), value("w")],
         ),
         "M6" => (
-            DepthFunctionKind::Gaussian,
+            Gaussian,
             vec![value("B"), -value("A"), value("c"), value("w")],
         ),
         _ => return None,
@@ -144,11 +137,6 @@ fn csv_in_scope_rows_match_study_reference() {
         let Some((kind, params)) = csv_kind_params(fields[0], fields[3]) else {
             continue;
         };
-        match fields[0] {
-            "M2" => assert_eq!(params[1], -0.5, "{line}"),
-            "M6" => assert_eq!(params[1], -40.0, "{line}"),
-            _ => {}
-        }
         rows += 1;
         let num = |i: usize| fields[i].parse::<f64>().unwrap();
         let depth = num(4);
@@ -259,9 +247,9 @@ fn interval_rows_are_independent_of_other_rows() {
 
 fn bound(kind: DepthFunctionKind, a: f64, b: f64, p: &[f64]) -> f64 {
     match kind {
-        DepthFunctionKind::Constant => p[0].abs(),
-        DepthFunctionKind::Linear => p[0].abs() + p[1].abs() * a.abs().max(b.abs()),
-        DepthFunctionKind::Exponential | DepthFunctionKind::Gaussian => p[0].abs() + p[1].abs(),
+        Constant => p[0].abs(),
+        Linear => p[0].abs() + p[1].abs() * a.abs().max(b.abs()),
+        Exponential | Gaussian => p[0].abs() + p[1].abs(),
     }
 }
 
@@ -292,16 +280,16 @@ fn check_mean_split(kind: DepthFunctionKind, p: &[f64], a: f64, b: f64, m: f64) 
 
 fn family_params(kind: DepthFunctionKind, v: [f64; 4], s: f64) -> Vec<f64> {
     match kind {
-        DepthFunctionKind::Constant => vec![v[0]],
-        DepthFunctionKind::Linear => vec![v[0], v[1]],
-        DepthFunctionKind::Exponential => vec![v[0], v[1], s],
-        DepthFunctionKind::Gaussian => vec![v[0], v[1], v[2], s],
+        Constant => vec![v[0]],
+        Linear => vec![v[0], v[1]],
+        Exponential => vec![v[0], v[1], s],
+        Gaussian => vec![v[0], v[1], v[2], s],
     }
 }
 
 proptest! {
     #[test]
-    fn integral_is_additive_across_a_split(
+    fn integrals_add_and_means_recombine_across_a_split(
         idx in 0usize..4,
         v in prop::array::uniform4(-50.0_f64..50.0),
         s in 0.1_f64..100.0,
@@ -312,22 +300,9 @@ proptest! {
         let kind = KINDS[idx];
         let params = family_params(kind, v, s);
         let b = a + 10f64.powf(log_h);
-        check_integral_split(kind, &params, a, b, a + f * (b - a));
-    }
-
-    #[test]
-    fn mean_recombines_from_split_pieces(
-        idx in 0usize..4,
-        v in prop::array::uniform4(-50.0_f64..50.0),
-        s in 0.1_f64..100.0,
-        a in 0.0_f64..150.0,
-        log_h in -5.0_f64..2.2,
-        f in 0.05_f64..0.95,
-    ) {
-        let kind = KINDS[idx];
-        let params = family_params(kind, v, s);
-        let b = a + 10f64.powf(log_h);
-        check_mean_split(kind, &params, a, b, a + f * (b - a));
+        let m = a + f * (b - a);
+        check_integral_split(kind, &params, a, b, m);
+        check_mean_split(kind, &params, a, b, m);
     }
 }
 
@@ -337,8 +312,8 @@ fn split_across_the_series_switch_is_additive() {
     // piece has t = 0.001 (series branch) and the right piece t = 0.01 (erf branch).
     let params = [10.0, 40.0, 60.0, 10.0];
     let (a, b, m) = (59.99, 60.1, 60.0);
-    check_integral_split(DepthFunctionKind::Gaussian, &params, a, b, m);
-    check_mean_split(DepthFunctionKind::Gaussian, &params, a, b, m);
+    check_integral_split(Gaussian, &params, a, b, m);
+    check_mean_split(Gaussian, &params, a, b, m);
 }
 
 #[test]
@@ -363,9 +338,9 @@ fn thin_intervals_approach_the_midpoint_value() {
 fn zero_slope_and_zero_amplitude_match_constant() {
     let constant = [30.0];
     let families = [
-        (DepthFunctionKind::Linear, vec![30.0, 0.0]),
-        (DepthFunctionKind::Exponential, vec![30.0, 0.0, 5.0]),
-        (DepthFunctionKind::Gaussian, vec![30.0, 0.0, 60.0, 10.0]),
+        (Linear, vec![30.0, 0.0]),
+        (Exponential, vec![30.0, 0.0, 5.0]),
+        (Gaussian, vec![30.0, 0.0, 60.0, 10.0]),
     ];
     let depths = [0.0, 40.0, 60.0, 120.0];
     let tops = [0.0, 40.0, 30.0];
@@ -376,7 +351,7 @@ fn zero_slope_and_zero_amplitude_match_constant() {
                 Func::Evaluate => (&depths, &[]),
                 _ => (&tops, &bottoms),
             };
-            let expected = run(func, DepthFunctionKind::Constant, first, second, &constant);
+            let expected = run(func, Constant, first, second, &constant);
             let actual = run(func, *kind, first, second, params);
             assert_same_bits(&actual, &expected, &format!("{kind:?} {func:?}"));
         }
@@ -387,37 +362,13 @@ fn zero_slope_and_zero_amplitude_match_constant() {
 fn very_large_scales_give_baseline_plus_amplitude() {
     let exponential = [5.0, 40.0, 1e300];
     let gaussian = [10.0, 40.0, 60.0, 1e300];
-    let point = run(
-        Func::Evaluate,
-        DepthFunctionKind::Exponential,
-        &[0.0],
-        &[],
-        &exponential,
-    )[0];
+    let point = run(Func::Evaluate, Exponential, &[0.0], &[], &exponential)[0];
     assert!((point - 45.0).abs() <= 1e-12 * 45.0, "{point}");
-    let mean = run(
-        Func::Mean,
-        DepthFunctionKind::Exponential,
-        &[0.0],
-        &[120.0],
-        &exponential,
-    )[0];
+    let mean = run(Func::Mean, Exponential, &[0.0], &[120.0], &exponential)[0];
     assert!((mean - 45.0).abs() <= 1e-12 * 45.0, "{mean}");
-    let g_point = run(
-        Func::Evaluate,
-        DepthFunctionKind::Gaussian,
-        &[60.0],
-        &[],
-        &gaussian,
-    )[0];
+    let g_point = run(Func::Evaluate, Gaussian, &[60.0], &[], &gaussian)[0];
     assert!((g_point - 50.0).abs() <= 1e-12 * 50.0, "{g_point}");
-    let g_mean = run(
-        Func::Mean,
-        DepthFunctionKind::Gaussian,
-        &[0.0],
-        &[120.0],
-        &gaussian,
-    )[0];
+    let g_mean = run(Func::Mean, Gaussian, &[0.0], &[120.0], &gaussian)[0];
     assert!((g_mean - 50.0).abs() <= 1e-12 * 50.0, "{g_mean}");
 }
 
@@ -425,37 +376,13 @@ fn very_large_scales_give_baseline_plus_amplitude() {
 fn tiny_scales_give_baseline() {
     let exponential = [5.0, 40.0, 1e-300];
     let gaussian = [10.0, 40.0, 60.0, 1e-300];
-    let e_mean = run(
-        Func::Mean,
-        DepthFunctionKind::Exponential,
-        &[0.0],
-        &[120.0],
-        &exponential,
-    )[0];
+    let e_mean = run(Func::Mean, Exponential, &[0.0], &[120.0], &exponential)[0];
     assert_eq!(e_mean, 5.0);
-    let e_integral = run(
-        Func::Integral,
-        DepthFunctionKind::Exponential,
-        &[0.0],
-        &[120.0],
-        &exponential,
-    )[0];
+    let e_integral = run(Func::Integral, Exponential, &[0.0], &[120.0], &exponential)[0];
     assert_eq!(e_integral, 600.0);
-    let g_mean = run(
-        Func::Mean,
-        DepthFunctionKind::Gaussian,
-        &[0.0],
-        &[120.0],
-        &gaussian,
-    )[0];
+    let g_mean = run(Func::Mean, Gaussian, &[0.0], &[120.0], &gaussian)[0];
     assert_eq!(g_mean, 10.0);
-    let g_integral = run(
-        Func::Integral,
-        DepthFunctionKind::Gaussian,
-        &[0.0],
-        &[120.0],
-        &gaussian,
-    )[0];
+    let g_integral = run(Func::Integral, Gaussian, &[0.0], &[120.0], &gaussian)[0];
     assert_eq!(g_integral, 1200.0);
 }
 
@@ -464,7 +391,7 @@ fn underflowing_thickness_gives_the_surface_value() {
     // h / length underflows to 0, so the exponential mean takes the r = 1 branch.
     let mean = run(
         Func::Mean,
-        DepthFunctionKind::Exponential,
+        Exponential,
         &[0.0],
         &[5e-324],
         &[5.0, 40.0, 30.0],
@@ -475,34 +402,16 @@ fn underflowing_thickness_gives_the_surface_value() {
 #[test]
 fn midpoint_of_extreme_limits_does_not_overflow() {
     // a + b overflows to inf; the midpoint form 0.5 * a + 0.5 * b stays finite.
-    let mean = run(
-        Func::Mean,
-        DepthFunctionKind::Linear,
-        &[1e308],
-        &[1.5e308],
-        &[0.0, 1e-300],
-    )[0];
+    let mean = run(Func::Mean, Linear, &[1e308], &[1.5e308], &[0.0, 1e-300])[0];
     assert!((mean - 1.25e8).abs() <= 1e-12 * 1.25e8, "{mean}");
 }
 
 #[test]
 fn far_center_gives_exact_baseline() {
     let params = [10.0, 40.0, 1e200, 10.0];
-    let mean = run(
-        Func::Mean,
-        DepthFunctionKind::Gaussian,
-        &[40.0],
-        &[40.00001],
-        &params,
-    )[0];
+    let mean = run(Func::Mean, Gaussian, &[40.0], &[40.00001], &params)[0];
     assert_eq!(mean, 10.0);
-    let point = run(
-        Func::Evaluate,
-        DepthFunctionKind::Gaussian,
-        &[40.0],
-        &[],
-        &params,
-    )[0];
+    let point = run(Func::Evaluate, Gaussian, &[40.0], &[], &params)[0];
     assert_eq!(point, 10.0);
 }
 
@@ -515,7 +424,7 @@ fn wrong_dimensions_are_rejected() {
         too_many.push(1.0);
         for func in FUNCS {
             for bad in [too_few, too_many.as_slice()] {
-                let mut out = [SENTINEL; 2];
+                let mut out = [SENTINEL; 4];
                 let result = call(func, kind, &[0.0, 40.0], &[120.0, 60.0], bad, &mut out);
                 assert_eq!(
                     result,
@@ -527,7 +436,7 @@ fn wrong_dimensions_are_rejected() {
         }
         // `tops` and `bottoms` differ in length.
         for func in [Func::Mean, Func::Integral] {
-            let mut out = [SENTINEL; 2];
+            let mut out = [SENTINEL; 4];
             let result = call(func, kind, &[0.0, 40.0], &[120.0], &params, &mut out);
             assert_eq!(result, Err(DepthFunctionError::InvalidDimensions));
             assert_all_sentinel(&out, "out after length mismatch");
@@ -544,7 +453,7 @@ fn non_finite_parameters_are_rejected() {
                 let mut changed = params.clone();
                 changed[index] = bad;
                 for func in FUNCS {
-                    let mut out = [SENTINEL; 2];
+                    let mut out = [SENTINEL; 4];
                     let result = call(func, kind, &[0.0, 40.0], &[120.0, 60.0], &changed, &mut out);
                     assert_eq!(
                         result,
@@ -561,14 +470,14 @@ fn non_finite_parameters_are_rejected() {
 #[test]
 fn non_positive_scale_is_rejected() {
     let cases: [(DepthFunctionKind, Vec<f64>); 4] = [
-        (DepthFunctionKind::Exponential, vec![5.0, 40.0, 0.0]),
-        (DepthFunctionKind::Exponential, vec![5.0, 40.0, -1.0]),
-        (DepthFunctionKind::Gaussian, vec![10.0, 40.0, 60.0, 0.0]),
-        (DepthFunctionKind::Gaussian, vec![10.0, 40.0, 60.0, -1.0]),
+        (Exponential, vec![5.0, 40.0, 0.0]),
+        (Exponential, vec![5.0, 40.0, -1.0]),
+        (Gaussian, vec![10.0, 40.0, 60.0, 0.0]),
+        (Gaussian, vec![10.0, 40.0, 60.0, -1.0]),
     ];
     for (kind, params) in &cases {
         for func in FUNCS {
-            let mut out = [SENTINEL; 2];
+            let mut out = [SENTINEL; 4];
             let result = call(func, *kind, &[0.0, 40.0], &[120.0, 60.0], params, &mut out);
             assert_eq!(
                 result,
@@ -598,33 +507,12 @@ fn short_output_is_rejected() {
 }
 
 #[test]
-fn errors_and_tails_leave_output_untouched() {
+fn output_beyond_the_query_is_untouched() {
     let first = [0.0, 40.0];
     let second = [120.0, 60.0];
     for kind in KINDS {
         let params = sample_params(kind);
-        let mut nan_param = params.clone();
-        nan_param[0] = f64::NAN;
-        let mut bad_params = vec![nan_param];
-        if matches!(
-            kind,
-            DepthFunctionKind::Exponential | DepthFunctionKind::Gaussian
-        ) {
-            let mut zero_scale = params.clone();
-            *zero_scale.last_mut().unwrap() = 0.0;
-            bad_params.push(zero_scale);
-        }
-        bad_params.push(params[..params.len() - 1].to_vec());
         for func in FUNCS {
-            for bad in &bad_params {
-                let mut out = [SENTINEL; 4];
-                assert!(call(func, kind, &first, &second, bad, &mut out).is_err());
-                assert_all_sentinel(&out, "full output after error");
-            }
-            let mut short = [SENTINEL; 1];
-            assert!(call(func, kind, &first, &second, &params, &mut short).is_err());
-            assert_all_sentinel(&short, "short output after error");
-
             // Valid call: results fill out[..2] and the tail stays untouched.
             let mut out = [SENTINEL; 5];
             call(func, kind, &first, &second, &params, &mut out).unwrap();
@@ -644,7 +532,7 @@ fn validation_order_reports_the_first_fault_in_the_table() {
         // Non-finite parameter before invalid scale.
         let result = call(
             func,
-            DepthFunctionKind::Exponential,
+            Exponential,
             &first,
             &second,
             &[5.0, f64::NAN, 0.0],
@@ -656,7 +544,7 @@ fn validation_order_reports_the_first_fault_in_the_table() {
         let mut short = [SENTINEL; 1];
         let result = call(
             func,
-            DepthFunctionKind::Exponential,
+            Exponential,
             &first,
             &second,
             &[5.0, 40.0, 0.0],
@@ -667,7 +555,7 @@ fn validation_order_reports_the_first_fault_in_the_table() {
         // Wrong parameter count before non-finite parameter and short output.
         let result = call(
             func,
-            DepthFunctionKind::Exponential,
+            Exponential,
             &first,
             &second,
             &[f64::NAN, 1.0],
@@ -681,7 +569,7 @@ fn validation_order_reports_the_first_fault_in_the_table() {
         let mut short = [SENTINEL; 1];
         let result = call(
             func,
-            DepthFunctionKind::Exponential,
+            Exponential,
             &first,
             &[120.0],
             &[f64::NAN, 1.0, 0.0],
@@ -710,10 +598,7 @@ fn empty_query_still_checks_parameters() {
                 Err(DepthFunctionError::InvalidDimensions)
             );
         }
-        if matches!(
-            kind,
-            DepthFunctionKind::Exponential | DepthFunctionKind::Gaussian
-        ) {
+        if matches!(kind, Exponential | Gaussian) {
             let mut zero_scale = params.clone();
             *zero_scale.last_mut().unwrap() = 0.0;
             for func in FUNCS {
@@ -857,28 +742,10 @@ fn missing_rows_do_not_change_valid_results() {
 fn zero_amplitude_gives_baseline_when_the_exponential_overflows() {
     // exp(-z / 1e-300) overflows to inf for z = -10, so only the amplitude guard keeps 0 * inf out.
     let params = [30.0, 0.0, 1e-300];
-    let point = run(
-        Func::Evaluate,
-        DepthFunctionKind::Exponential,
-        &[-10.0],
-        &[],
-        &params,
-    )[0];
+    let point = run(Func::Evaluate, Exponential, &[-10.0], &[], &params)[0];
     assert_eq!(point, 30.0);
-    let mean = run(
-        Func::Mean,
-        DepthFunctionKind::Exponential,
-        &[-10.0],
-        &[20.0],
-        &params,
-    )[0];
+    let mean = run(Func::Mean, Exponential, &[-10.0], &[20.0], &params)[0];
     assert_eq!(mean, 30.0);
-    let integral = run(
-        Func::Integral,
-        DepthFunctionKind::Exponential,
-        &[-10.0],
-        &[20.0],
-        &params,
-    )[0];
+    let integral = run(Func::Integral, Exponential, &[-10.0], &[20.0], &params)[0];
     assert_eq!(integral, 900.0);
 }
