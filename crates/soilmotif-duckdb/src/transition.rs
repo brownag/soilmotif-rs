@@ -12,115 +12,20 @@ pub fn register(con: &duckdb::Connection) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-#[cfg(feature = "extension")]
-mod imp {
-    use duckdb::core::{DataChunkHandle, Inserter, ListVector, LogicalTypeHandle, LogicalTypeId};
-    use duckdb::vscalar::{ScalarFunctionSignature, VScalar};
-    use duckdb::vtab::arrow::WritableVector;
-    use soilmotif_core::composition::{check_bounded, close_row, reporting_step, RowStatus};
+/// The fit itself, without DuckDB types.
+#[cfg_attr(not(feature = "extension"), allow(dead_code))]
+mod profile {
+    use soilmotif_core::composition::{check_bounded, close_row, RowStatus};
     use soilmotif_core::transition::{
-        evaluate, fit, interval_mean, overshoot, Domain, Scale, TransitionError, TransitionRef,
-        Widths, MAX_PARTS,
-    };
-
-    use crate::scalar::imp::{
-        doubles, fail, list_of, lists_checked, no_nulls, strings, texts, ty, values, write_list,
-        Res,
+        fit, overshoot, Domain, Scale, TransitionError, TransitionRef, Widths, MAX_PARTS,
     };
 
     /// Accepted distance of a sum from the total, as a share of the total.
     const TOLERANCE: f64 = 0.02;
 
-    type Values = Vec<Option<f64>>;
+    pub(super) type Values = Vec<Option<f64>>;
 
-    fn nested() -> LogicalTypeHandle {
-        LogicalTypeHandle::list(&list_of(LogicalTypeId::Double))
-    }
-
-    fn fit_type() -> LogicalTypeHandle {
-        use LogicalTypeId::{Double, Varchar};
-        LogicalTypeHandle::struct_type(&[
-            ("top", list_of(Double)),
-            ("bottom", list_of(Double)),
-            ("plateau", nested()),
-            ("upper", list_of(Double)),
-            ("lower", list_of(Double)),
-            ("overshoot", list_of(Double)),
-            ("status", list_of(Varchar)),
-            ("low", ty(Double)),
-            ("high", ty(Double)),
-            ("scale", ty(Varchar)),
-        ])
-    }
-
-    /// `out[row][outer][inner]`.
-    fn nested_lists(lv: &ListVector, n: usize) -> Vec<Option<Vec<Option<Values>>>> {
-        let inner = lists_checked::<f64>(&lv.list_child(), lv.len());
-        (0..n)
-            .map(|i| {
-                (!lv.row_is_null(i as u64)).then(|| {
-                    let (off, len) = lv.get_entry(i);
-                    inner[off..off + len].to_vec()
-                })
-            })
-            .collect()
-    }
-
-    /// Write lists whose elements can be NULL.
-    fn write_values(lv: &mut ListVector, rows: &[Option<&Values>]) {
-        let filled: Vec<_> = rows
-            .iter()
-            .map(|r| r.map(|v| v.iter().map(|x| x.unwrap_or(0.0)).collect()))
-            .collect();
-        write_list::<f64>(lv, &filled);
-        let all: Vec<_> = rows.iter().flatten().flat_map(|v| v.iter()).collect();
-        if !all.is_empty() {
-            let mut child = lv.child(all.len());
-            for (k, v) in all.iter().enumerate() {
-                if v.is_none() {
-                    child.set_null(k);
-                }
-            }
-        }
-    }
-
-    /// Give each row its share of `lens` consecutive child elements.
-    fn set_entries(lv: &mut ListVector, lens: impl Iterator<Item = Option<usize>>) {
-        let mut off = 0;
-        for (i, len) in lens.enumerate() {
-            match len {
-                Some(len) => {
-                    lv.set_entry(i, off, len);
-                    off += len;
-                }
-                None => lv.set_null(i),
-            }
-        }
-    }
-
-    fn write_nested(lv: &mut ListVector, fits: &[Option<Fitted>]) {
-        let parts: Vec<_> = fits
-            .iter()
-            .flatten()
-            .flat_map(|f| &f.plateau)
-            .map(Some)
-            .collect();
-        lv.set_len(parts.len());
-        write_values(&mut lv.list_child(), &parts);
-        set_entries(lv, fits.iter().map(|f| f.as_ref().map(|f| f.plateau.len())));
-    }
-
-    fn write_status(lv: &mut ListVector, fits: &[Option<Fitted>]) {
-        let all: Vec<_> = fits.iter().flatten().flat_map(|f| &f.status).collect();
-        lv.set_len(all.len());
-        let child = lv.child(all.len());
-        for (k, status) in all.into_iter().enumerate() {
-            child.insert(k, *status);
-        }
-        set_entries(lv, fits.iter().map(|f| f.as_ref().map(|f| f.status.len())));
-    }
-
-    fn domain(parts: usize, low: f64, high: f64) -> Result<Domain, String> {
+    pub(super) fn domain(parts: usize, low: f64, high: f64) -> Result<Domain, String> {
         if !(low.is_finite() && high.is_finite() && low < high) {
             return Err("low must be below high".into());
         }
@@ -132,7 +37,7 @@ mod imp {
         }
     }
 
-    fn scale(name: &str) -> Result<Scale, String> {
+    pub(super) fn scale(name: &str) -> Result<Scale, String> {
         match name {
             "original" => Ok(Scale::Original),
             "log_ratio" => Ok(Scale::LogRatio),
@@ -140,27 +45,27 @@ mod imp {
         }
     }
 
-    struct Settings<'a> {
-        scale: &'a str,
-        width: f64,
-        width_below: &'a [Option<f64>],
-        replacement: &'a [f64],
-        low: f64,
-        high: f64,
+    pub(super) struct Settings<'a> {
+        pub(super) scale: &'a str,
+        pub(super) width: f64,
+        pub(super) width_below: &'a [Option<f64>],
+        pub(super) replacement: &'a [f64],
+        pub(super) low: f64,
+        pub(super) high: f64,
     }
 
     /// Lists run over all input horizons; those left out have NULL numbers.
-    struct Fitted {
-        top: Values,
-        bottom: Values,
-        plateau: Vec<Values>,
-        upper: Values,
-        lower: Values,
-        overshoot: Values,
-        status: Vec<&'static str>,
-        low: f64,
-        high: f64,
-        scale: String,
+    pub(super) struct Fitted {
+        pub(super) top: Values,
+        pub(super) bottom: Values,
+        pub(super) plateau: Vec<Values>,
+        pub(super) upper: Values,
+        pub(super) lower: Values,
+        pub(super) overshoot: Values,
+        pub(super) status: Vec<&'static str>,
+        pub(super) low: f64,
+        pub(super) high: f64,
+        pub(super) scale: String,
     }
 
     fn describe(e: TransitionError, used: &[usize]) -> String {
@@ -178,11 +83,16 @@ mod imp {
             ),
             InvalidDimensions => format!("{} horizons are more than supported", used.len()),
             InvalidWidth => "width must be from 0 to 1, and widths in cm not negative".into(),
+            NonFiniteInput { horizon: k } => format!("horizon {} has a non-finite depth", horizon(k)),
+            NotConverged => {
+                "the log-ratio fit did not reach the averages; use a narrower width or scale 'original'"
+                    .into()
+            }
             other => format!("{other:?}"),
         }
     }
 
-    fn fit_profile(
+    pub(super) fn fit_profile(
         top: Vec<f64>,
         bottom: Vec<f64>,
         parts: &[Values],
@@ -292,6 +202,108 @@ mod imp {
             scale: o.scale.to_string(),
         })
     }
+}
+
+#[cfg(feature = "extension")]
+mod imp {
+    use duckdb::core::{DataChunkHandle, Inserter, ListVector, LogicalTypeHandle, LogicalTypeId};
+    use duckdb::vscalar::{ScalarFunctionSignature, VScalar};
+    use duckdb::vtab::arrow::WritableVector;
+    use soilmotif_core::composition::reporting_step;
+    use soilmotif_core::transition::{evaluate, interval_mean, Domain, Scale, TransitionRef};
+
+    use super::profile::{domain, fit_profile, scale, Fitted, Settings, Values};
+    use crate::scalar::imp::{
+        doubles, fail, list_of, lists_checked, no_nulls, strings, texts, ty, values, write_list,
+        Res,
+    };
+
+    fn nested() -> LogicalTypeHandle {
+        LogicalTypeHandle::list(&list_of(LogicalTypeId::Double))
+    }
+
+    fn fit_type() -> LogicalTypeHandle {
+        use LogicalTypeId::{Double, Varchar};
+        LogicalTypeHandle::struct_type(&[
+            ("top", list_of(Double)),
+            ("bottom", list_of(Double)),
+            ("plateau", nested()),
+            ("upper", list_of(Double)),
+            ("lower", list_of(Double)),
+            ("overshoot", list_of(Double)),
+            ("status", list_of(Varchar)),
+            ("low", ty(Double)),
+            ("high", ty(Double)),
+            ("scale", ty(Varchar)),
+        ])
+    }
+
+    /// `out[row][outer][inner]`.
+    fn nested_lists(lv: &ListVector, n: usize) -> Vec<Option<Vec<Option<Values>>>> {
+        let inner = lists_checked::<f64>(&lv.list_child(), lv.len());
+        (0..n)
+            .map(|i| {
+                (!lv.row_is_null(i as u64)).then(|| {
+                    let (off, len) = lv.get_entry(i);
+                    inner[off..off + len].to_vec()
+                })
+            })
+            .collect()
+    }
+
+    /// Write lists whose elements can be NULL.
+    fn write_values(lv: &mut ListVector, rows: &[Option<&Values>]) {
+        let filled: Vec<_> = rows
+            .iter()
+            .map(|r| r.map(|v| v.iter().map(|x| x.unwrap_or(0.0)).collect()))
+            .collect();
+        write_list::<f64>(lv, &filled);
+        let all: Vec<_> = rows.iter().flatten().flat_map(|v| v.iter()).collect();
+        if !all.is_empty() {
+            let mut child = lv.child(all.len());
+            for (k, v) in all.iter().enumerate() {
+                if v.is_none() {
+                    child.set_null(k);
+                }
+            }
+        }
+    }
+
+    /// Give each row its share of `lens` consecutive child elements.
+    fn set_entries(lv: &mut ListVector, lens: impl Iterator<Item = Option<usize>>) {
+        let mut off = 0;
+        for (i, len) in lens.enumerate() {
+            match len {
+                Some(len) => {
+                    lv.set_entry(i, off, len);
+                    off += len;
+                }
+                None => lv.set_null(i),
+            }
+        }
+    }
+
+    fn write_nested(lv: &mut ListVector, fits: &[Option<Fitted>]) {
+        let parts: Vec<_> = fits
+            .iter()
+            .flatten()
+            .flat_map(|f| &f.plateau)
+            .map(Some)
+            .collect();
+        lv.set_len(parts.len());
+        write_values(&mut lv.list_child(), &parts);
+        set_entries(lv, fits.iter().map(|f| f.as_ref().map(|f| f.plateau.len())));
+    }
+
+    fn write_status(lv: &mut ListVector, fits: &[Option<Fitted>]) {
+        let all: Vec<_> = fits.iter().flatten().flat_map(|f| &f.status).collect();
+        lv.set_len(all.len());
+        let child = lv.child(all.len());
+        for (k, status) in all.into_iter().enumerate() {
+            child.insert(k, *status);
+        }
+        set_entries(lv, fits.iter().map(|f| f.as_ref().map(|f| f.status.len())));
+    }
 
     pub struct FitTransition;
     impl VScalar for FitTransition {
@@ -387,7 +399,14 @@ mod imp {
             for (i, f) in fits.iter().enumerate() {
                 match f {
                     Some(f) => scales.insert(i, f.scale.as_str()),
-                    None => sv.set_null(i),
+                    None => {
+                        // DuckDB reads fields without a look at the struct, so an unset
+                        // string field would be a wild pointer.
+                        for child in 7..=9 {
+                            sv.child(child, n).set_null(i);
+                        }
+                        sv.set_null(i);
+                    }
                 }
             }
             Ok(())
@@ -609,5 +628,56 @@ mod imp {
                 ty(Double),
             )]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profile::{fit_profile, Fitted, Settings};
+
+    fn run(parts: &[&[Option<f64>]], scale: &str, replacement: &[f64]) -> Result<Fitted, String> {
+        let n = parts[0].len();
+        let edge = |k: usize| k as f64 * 10.0;
+        let settings = Settings {
+            scale,
+            width: 0.5,
+            width_below: &[],
+            replacement,
+            low: 0.0,
+            high: 100.0,
+        };
+        let parts: Vec<_> = parts.iter().map(|p| p.to_vec()).collect();
+        let (top, bottom) = ((0..n).map(edge), (1..=n).map(edge));
+        fit_profile(top.collect(), bottom.collect(), &parts, &settings)
+    }
+
+    #[test]
+    fn unusable_horizons_keep_their_place() {
+        let f = run(
+            &[
+                &[Some(60.0), None, Some(50.0), Some(98.7)],
+                &[Some(40.0), Some(50.0), Some(20.0), Some(0.0)],
+            ],
+            "original",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            f.status,
+            ["usable", "missing", "sum_out_of_range", "usable"]
+        );
+        assert_eq!(f.plateau[0], [Some(60.0), None, None, Some(100.0)]);
+        assert_eq!(f.upper, [Some(0.0), None, None, Some(0.0)]);
+        assert_eq!(f.top[1], Some(10.0));
+    }
+
+    #[test]
+    fn errors_count_horizons_from_one() {
+        let zero: &[&[Option<f64>]] = &[&[Some(60.0), Some(100.0)], &[Some(40.0), Some(0.0)]];
+        let text = |r: Result<Fitted, String>| r.map(|_| ()).unwrap_err();
+        assert!(text(run(zero, "log_ratio", &[])).starts_with("horizon 2, part 1"));
+        assert!(run(zero, "log_ratio", &[0.5]).is_ok());
+        assert!(text(run(zero, "ilr", &[])).contains("unknown scale 'ilr'"));
+        assert!(text(run(zero, "original", &[60.0])).contains("replacement"));
     }
 }

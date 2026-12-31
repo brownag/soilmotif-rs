@@ -36,7 +36,7 @@ struct Horizon {
 
 fn horizons(p: usize) -> Vec<Horizon> {
     let (fy, fx) = ((p / NX) as f64, (p % NX) as f64);
-    let bottoms = [10.0 + fy, 60.0 + fx, 150.0];
+    let bottoms = [10.0 + fy, 60.0 + fx, 152.4];
     let clay = [8.0 + 0.5 * fx, 30.0 + 0.5 * fy, 15.0];
     let sand = [60.0 - 0.5 * fx, 40.0 - 0.5 * fy, 70.0];
     (0..H)

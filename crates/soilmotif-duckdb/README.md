@@ -62,13 +62,13 @@ FROM fits;
 - `parts`: one list per part. One part must lie between `low` and `high`. Two to 16 parts must sum to `high`, within 2 %, with `low` 0. The defaults are 0 and 100. For pH: `sm_fit_transition(tops, bottoms, [ph], 'original', 0.5, [], [], 0, 14)`.
 - `scale`: `'original'` (default) or `'log_ratio'`.
 - `width`: share of each horizon taken by its two ramps, 0 to 1. The default 0.5 is an assumption, not an observed distinctness. `width_below` gives the width in cm of the transition below each horizon instead; NULL keeps `width`.
-- `replacement`: one value, or one per part, for values on a limit. A log-ratio fit stops at a 0 without one. Half the reporting step is a common choice: `SELECT sm_reporting_step(list(clay)) / 2 FROM horizons`.
+- `replacement`: one value, or one per part, for values on a limit, on either scale. A log-ratio fit stops at a 0 without one. Half the reporting step is a common choice: `SELECT sm_reporting_step(list(clay)) / 2 FROM horizons`.
 - `status`: `usable`, `missing`, `negative`, `sum_out_of_range` or `outside_limits` for each horizon. Only usable horizons are fitted; the others hold NULL.
 - `density`: mass per cm of each horizon, for means weighted by mass. For sand, silt and clay use the mineral mass, such as `bd * (1 - rock) * (1 - om)`.
 
 A depth or interval that usable horizons do not fully cover gives NULL. An empty list means "not given".
 
-`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store. For texture that is not the mineral mass, so organic horizons weigh too much.
+`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store. For texture that is not the mineral mass, so organic horizons weigh too much. Depths are compared as float32, as they are stored.
 
 ### Opt in to parallel local decode
 
