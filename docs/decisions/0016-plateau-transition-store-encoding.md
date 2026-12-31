@@ -1,7 +1,7 @@
 ---
 id: "0016"
 title: "Transition Profiles Are Stored as Plateaus and Ramp Fractions in soilmotif.v1"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-31
 authors:
   - "Andrew Gene Brown"

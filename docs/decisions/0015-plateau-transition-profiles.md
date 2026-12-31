@@ -1,7 +1,7 @@
 ---
 id: "0015"
 title: "Bounded and Compositional Properties Use Plateau-and-Transition Profiles"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-31
 authors:
   - "Andrew Gene Brown"
