@@ -7,9 +7,66 @@ use soilmotif_arrow::{
     eval_to_record_batch, export_record_batch, fit_batch, fit_to_record_batch, horizons_to_csr,
     import_horizon_batch, stock_to_record_batch, ArrowAdapterError,
 };
-use soilmotif_core::csr::{self, CsrError};
-use soilmotif_core::SplineFidelity::{MassWeighted, Unweighted};
-use soilmotif_r::mpspline::{eval_csr, fit_csr, stock_csr, Csr};
+use soilmotif_core::csr::{self, CsrError, CsrRef, FitRef};
+use soilmotif_core::QuadCoeffs;
+use soilmotif_core::SplineFidelity::{self, MassWeighted, Unweighted};
+
+/// Owned core fit, with output buffers sized as `soilmotif_core::csr` requires.
+struct CoreFit {
+    segments: Vec<QuadCoeffs>,
+    bounds: Vec<f32>,
+    seg_offsets: Vec<usize>,
+}
+
+impl CoreFit {
+    fn n_profiles(&self) -> usize {
+        self.seg_offsets.len() - 1
+    }
+
+    fn as_ref(&self) -> FitRef<'_> {
+        FitRef {
+            segments: &self.segments,
+            bounds: &self.bounds,
+            seg_offsets: &self.seg_offsets,
+        }
+    }
+}
+
+fn core_fit(input: &CsrRef<'_>, lambda: &[f64], fidelity: SplineFidelity) -> CoreFit {
+    let n = input.n_profiles();
+    let cap = csr::fit_capacity(input);
+    let mut segments = vec![QuadCoeffs::default(); cap];
+    let mut bounds = vec![0.0f32; cap + n];
+    let mut seg_offsets = vec![0usize; n + 1];
+    let total = csr::fit_csr(
+        input,
+        lambda,
+        fidelity,
+        &mut segments,
+        &mut bounds,
+        &mut seg_offsets,
+    )
+    .unwrap();
+    segments.truncate(total);
+    bounds.truncate(total + n);
+    CoreFit {
+        segments,
+        bounds,
+        seg_offsets,
+    }
+}
+
+fn core_eval(fit: &CoreFit, depths: &[f64], vlow: f64, vhigh: f64) -> Vec<f64> {
+    let mut out = vec![0.0; fit.n_profiles() * depths.len()];
+    csr::eval_csr(&fit.as_ref(), depths, vlow, vhigh, &mut out).unwrap();
+    out
+}
+
+fn core_stock(input: &CsrRef<'_>, lambda: &[f64], z_top: f64, z_bottom: f64) -> Vec<f64> {
+    let mut out = vec![0.0; input.n_profiles()];
+    csr::stock_csr(input, lambda, z_top, z_bottom, &mut out).unwrap();
+    out
+}
 
 fn golden() -> Value {
     let path = concat!(
@@ -72,7 +129,7 @@ fn build_batch_from_cases(cases: &[Value]) -> (RecordBatch, Vec<f64>, Vec<usize>
 }
 
 #[test]
-fn arrow_parity_matches_soilmotif_r_and_golden_all_cases() {
+fn arrow_parity_matches_core_and_golden_all_cases() {
     let g = golden();
     let cases = g["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 6);
@@ -91,7 +148,7 @@ fn arrow_parity_matches_soilmotif_r_and_golden_all_cases() {
     let depths: Vec<f64> = (0..213).map(|i| i as f64 + 0.5).collect();
     let eval_rb = eval_to_record_batch(&arrow_fit, &depths, 0.0, 1000.0).unwrap();
 
-    let r_csr = Csr {
+    let r_csr = CsrRef {
         top: f64_col(&batch, "top"),
         bottom: f64_col(&batch, "bottom"),
         value: f64_col(&batch, "value"),
@@ -99,10 +156,10 @@ fn arrow_parity_matches_soilmotif_r_and_golden_all_cases() {
         bd: None,
         rf: None,
     };
-    let r_fit = fit_csr(&r_csr, &lambda, Unweighted).unwrap();
-    let r_eval = eval_csr(&r_fit, &depths, 0.0, 1000.0).unwrap();
+    let r_fit = core_fit(&r_csr, &lambda, Unweighted);
+    let r_eval = core_eval(&r_fit, &depths, 0.0, 1000.0);
 
-    // 1. Exact bit-for-bit parity between Arrow fit/eval and soilmotif-r::mpspline.
+    // 1. Exact bit-for-bit parity between Arrow fit/eval and soilmotif_core::csr.
     assert_eq!(fit_rb.num_rows(), r_fit.segments.len());
     let arrow_seg_top = f64_col(&fit_rb, "seg_top");
     let arrow_seg_bottom = f64_col(&fit_rb, "seg_bottom");
@@ -202,7 +259,7 @@ fn arrow_jacobs2000_single_case_and_mass_stock_parity() {
         .collect();
     let eval_rb = eval_to_record_batch(&fit, &depths, 0.0, 1000.0).unwrap();
 
-    let r_csr = Csr {
+    let r_csr = CsrRef {
         top: f64_col(&batch, "top"),
         bottom: f64_col(&batch, "bottom"),
         value: f64_col(&batch, "value"),
@@ -210,13 +267,13 @@ fn arrow_jacobs2000_single_case_and_mass_stock_parity() {
         bd: None,
         rf: None,
     };
-    let r_fit = fit_csr(&r_csr, &lambda, Unweighted).unwrap();
-    let r_eval = eval_csr(&r_fit, &depths, 0.0, 1000.0).unwrap();
+    let r_fit = core_fit(&r_csr, &lambda, Unweighted);
+    let r_eval = core_eval(&r_fit, &depths, 0.0, 1000.0);
     for (&got, &exp) in f64_col(&eval_rb, "value").iter().zip(r_eval.iter()) {
         assert_eq!(got.to_bits(), exp.to_bits());
     }
 
-    // MassWeighted stock exact bit-for-bit parity against soilmotif-r::mpspline::stock_csr.
+    // MassWeighted stock exact bit-for-bit parity against soilmotif_core::csr::stock_csr.
     let stock_schema = Schema::new(vec![
         Field::new("id", DataType::Utf8, false),
         Field::new("top", DataType::Float64, false),
@@ -238,7 +295,7 @@ fn arrow_jacobs2000_single_case_and_mass_stock_parity() {
     )
     .unwrap();
     let stock_csr_batch = horizons_to_csr(&stock_batch, MassWeighted).unwrap();
-    let r_stock_csr = Csr {
+    let r_stock_csr = CsrRef {
         top: f64_col(&stock_batch, "top"),
         bottom: f64_col(&stock_batch, "bottom"),
         value: f64_col(&stock_batch, "value"),
@@ -248,7 +305,7 @@ fn arrow_jacobs2000_single_case_and_mass_stock_parity() {
     };
     for lam in [0.0, 0.1, 1.0] {
         let arrow_stock = stock_to_record_batch(&stock_csr_batch, &[lam], 0.0, 100.0).unwrap();
-        let r_stock = stock_csr(&r_stock_csr, &[lam], 0.0, 100.0).unwrap();
+        let r_stock = core_stock(&r_stock_csr, &[lam], 0.0, 100.0);
         assert_eq!(
             f64_col(&arrow_stock, "stock")[0].to_bits(),
             r_stock[0].to_bits()
