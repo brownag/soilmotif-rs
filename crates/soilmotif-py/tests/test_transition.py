@@ -40,3 +40,10 @@ def test_bounded_property_and_settings():
     with pytest.raises(ValueError, match="scale must be"):
         soilmotif_py.fit_transitions(t, ["om"], scale="ilr")
     assert dict(soilmotif_py.distinctness_widths())["gradual"] == 10.0
+
+
+def test_default_tolerance_follows_the_total():
+    t = pa.table({"id": [1, 1], "top": [0.0, 5.0], "bottom": [5.0, 50.0], "a": [990.0, 700.0], "b": [0.0, 330.0]})
+    fit = soilmotif_py.fit_transitions(t, ["a", "b"], total=1000.0)
+    assert fit.table().to_pydict()["status"] == ["usable", "sum_out_of_range"]
+    assert fit.table().schema.metadata[b"soilmotif.width_source"] == b"assumed"

@@ -162,6 +162,24 @@ fn weights_interval_means_by_the_chosen_mass() {
 }
 
 #[test]
+fn widths_without_a_column_are_marked_as_assumed() {
+    let batch = table();
+    let source = |batch: &RecordBatch| {
+        let fit = fit_transitions(batch, &options(Scale::Original, Replacement::None)).unwrap();
+        let schema = fit.to_record_batch().unwrap().schema();
+        schema.metadata().get("soilmotif.width_source").cloned()
+    };
+    assert_eq!(source(&batch), None);
+    let keep: Vec<usize> = (0..batch.num_columns())
+        .filter(|&i| batch.schema().field(i).name() != "width_below")
+        .collect();
+    assert_eq!(
+        source(&batch.project(&keep).unwrap()).as_deref(),
+        Some("assumed")
+    );
+}
+
+#[test]
 fn a_zero_stops_a_log_ratio_fit_with_the_row_and_a_suggestion() {
     let e = fit_transitions(&table(), &options(Scale::LogRatio, Replacement::None)).unwrap_err();
     let text = e.to_string();

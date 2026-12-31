@@ -417,16 +417,17 @@ impl TransitionFit {
 /// Fit plateau-and-transition profiles to the columns named in `parts`.
 ///
 /// Two or more parts are a composition that sums to `total`; rows more than
-/// `tolerance` away from it are left out. One part is a property between
-/// `limits`. `scale` is `"original"` or `"log_ratio"`.
+/// `tolerance` away from it (default 2 % of `total`) are left out. One part is a
+/// property between `limits`. `scale` is `"original"` or `"log_ratio"`.
 ///
 /// `width` is the fraction of the widest transition that fits. An optional
 /// `width_below` column gives widths in cm instead, per horizon.
 ///
-/// `replacement` is what zeros become before a log-ratio fit: one value, one per
-/// part, or `"half_step"` for half of each column's finest decimal step.
+/// `replacement` is what zeros become before the fit, on either scale: one value,
+/// one per part, or `"half_step"` for half of each column's finest decimal step.
+/// Without it zeros stay, and a log-ratio fit stops at the first one.
 #[pyfunction]
-#[pyo3(signature = (batch, parts, *, scale="original", width=0.5, limits=(0.0, 100.0), total=100.0, tolerance=2.0, replacement=None))]
+#[pyo3(signature = (batch, parts, *, scale="original", width=0.5, limits=(0.0, 100.0), total=100.0, tolerance=None, replacement=None))]
 #[allow(clippy::too_many_arguments)]
 fn fit_transitions(
     py: Python<'_>,
@@ -436,7 +437,7 @@ fn fit_transitions(
     width: f64,
     limits: (f64, f64),
     total: f64,
-    tolerance: f64,
+    tolerance: Option<f64>,
     replacement: Option<ReplacementArg>,
 ) -> PyResult<TransitionFit> {
     let scale = match scale {
@@ -470,7 +471,7 @@ fn fit_transitions(
     let options = TransitionOptions {
         parts,
         domain,
-        tolerance,
+        tolerance: tolerance.unwrap_or(0.02 * total),
         scale,
         relative_width: width,
         replacement,
