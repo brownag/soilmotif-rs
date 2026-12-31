@@ -1,12 +1,12 @@
 ---
 id: "0008"
 title: "soilmotif-rs Is the Source of Truth; Host Packages Carry Generated Copies"
-status: "Accepted"
+status: "Superseded"
 date: 2026-12-13
 authors:
   - "Andrew Gene Brown"
 supersedes: null
-superseded_by: null
+superseded_by: "0014"
 source_context: "EXECUTION_PLAN_6"
 ---
 
@@ -26,4 +26,4 @@ The core and its binding crates are developed only in the soilmotif-rs workspace
 ## Notes
 * Plan 17: `scripts/sync-r-package.sh <pkg>` generates the Arrow-capable workspace in `<pkg>/src/rust/` (core, R, Arrow, and SIMD) and the default FFI workspace in `<pkg>/src/rust/ffi/` (core and R without Arrow dependencies). Each has its own `Cargo.toml` and `Cargo.lock`; `src/rust/SOURCE_COMMIT` pins both.
 * In {soilmotif}, run `savvy-cli update . src/rust/soilmotif-r` after every sync and vendor third-party crates after the last sync (ADR 0009).
-* 2026-12-31: ADR 0014 (Proposed) would replace this record. The sync script and the generated copies are already gone.
+* 2026-12-31: ADR 0014 replaces this record. The sync script and the generated copies are already gone.

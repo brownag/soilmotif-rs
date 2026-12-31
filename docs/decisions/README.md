@@ -11,10 +11,10 @@ Only decisions that are costly to reverse. Each record states the decision and i
 | [0005](0005-analytical-parameter-gradients.md) | Analytical Parameter Gradients, Separate from Depth Derivatives | Accepted | 2026-12-13 | - | - |
 | [0006](0006-typed-enum-shape-dispatch.md) | Typed Enum Dispatch for Shape Families | Accepted | 2026-12-13 | - | - |
 | [0007](0007-adapter-ffi-behind-feature.md) | Adapter Crates Keep Host FFI Behind a Feature over Plain-Rust Logic | Accepted | 2026-12-13 | - | - |
-| [0008](0008-workspace-source-of-truth-generated-host-copies.md) | soilmotif-rs Is the Source of Truth; Host Packages Carry Generated Copies | Accepted | 2026-12-13 | - | - |
+| [0008](0008-workspace-source-of-truth-generated-host-copies.md) | soilmotif-rs Is the Source of Truth; Host Packages Carry Generated Copies | Superseded | 2026-12-13 | - | 0014 |
 | [0009](0009-host-vendored-offline-builds.md) | Host Packages Vendor Third-Party Crates as a Generated Build Artifact | Accepted | 2026-12-13 | - | - |
 | [0010](0010-core-csr-batch-api-and-zero-copy-arrow-adapter.md) | Core CSR Batch API with Zero-Copy Flat-Table Arrow Adapter | Proposed | 2026-12-13 | - | - |
 | [0011](0011-per-crate-msrv-with-fallback-resolver.md) | Per-Crate MSRV Policy with MSRV-Aware Fallback Resolution | Proposed | 2026-12-13 | - | - |
 | [0012](0012-uncertainty-bayesian-ownership-boundary.md) | Uncertainty, Bootstrap, and Bayesian Ownership Boundary and G42 Draw Contract | Accepted | 2026-12-27 | - | - |
 | [0013](0013-physical-depth-functions.md) | Physical Depth Functions Are the Base; Normalization Is a Separate Step | Proposed | 2026-12-30 | - | - |
-| [0014](0014-host-packages-depend-on-released-core-crates.md) | Host Packages Depend on Released Core Crates and Own Their Binding Crate | Proposed | 2026-12-31 | 0008 | - |
+| [0014](0014-host-packages-depend-on-released-core-crates.md) | Host Packages Depend on Released Core Crates and Own Their Binding Crate | Accepted | 2026-12-31 | 0008 | - |

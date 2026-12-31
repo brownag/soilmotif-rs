@@ -1,7 +1,7 @@
 ---
 id: "0014"
 title: "Host Packages Depend on Released Core Crates and Own Their Binding Crate"
-status: "Proposed"
+status: "Accepted"
 date: 2026-12-31
 authors:
   - "Andrew Gene Brown"
