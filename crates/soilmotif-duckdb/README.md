@@ -39,7 +39,7 @@ Units: stock Mg C/ha, fine-earth mass g/cm2, depth cm. Invalid input raises `soi
 | `sm_transition_mean(fit, top, bottom DOUBLE [, density LIST<DOUBLE>])` | `LIST<DOUBLE>`, one mean per part |
 | `sm_reporting_step(values LIST<DOUBLE>)` | DOUBLE, the finest decimal step in the values |
 | `read_soilmotif_zarr(path, mode := 'esm', property := 'soc', m_a := 0.0, m_b, y_min, y_max, x_min, x_max, decode_policy := 'serial')` | table `(y, x, soc_stock_mg_ha, fine_earth_mass_g_cm2, equiv_depth_cm)`, all DOUBLE |
-| `read_soilmotif_transition(path, property, z, y_min, y_max, x_min, x_max)`, or `z_a := 0.0, z_b, weighting := 'depth'` instead of `z` | table `(y, x, <one column per part>)`, all DOUBLE |
+| `read_soilmotif_transition(path, property, z, y_min, y_max, x_min, x_max)`, or `z_a := 0.0, z_b, weighting := 'depth', organic_matter := 'om'` instead of `z` | table `(y, x, <one column per part>)`, all DOUBLE |
 
 `read_soilmotif_zarr` reads a local directory or an `http(s)://` store. `mode := 'depth'` takes `z_a`/`z_b` (cm) instead of `m_a`/`m_b`. The bbox is required and inclusive on pixel centres; only intersecting tiles are fetched. The store must hold `z_max`, `m_max`, the property arrays, `boundary_m` (and `boundary_z` for depth output); only `piecewise_quad_mass_space` is supported here. Row order is unspecified.
 
@@ -68,7 +68,9 @@ FROM fits;
 
 A depth or interval that usable horizons do not fully cover gives NULL. An empty list means "not given".
 
-`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store. For texture that is not the mineral mass, so organic horizons weigh too much. Depths are compared as float32, as they are stored.
+`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store, for organic matter and carbon. `weighting := 'mineral'` is for sand, silt and clay: it takes off the organic matter of each horizon, from the property `om` of the same store or the one named by `organic_matter`. That property needs limits 0 to 100 (percent) or 0 to 1. A horizon without organic matter gives NULL. Depths are compared as float32, as they are stored.
+
+Means of pH are means of the pH values, not the pH of the mean acidity.
 
 ### Opt in to parallel local decode
 

@@ -5,8 +5,8 @@
 //! cover the depth. Only tiles that intersect the bbox are read.
 #![cfg_attr(not(feature = "extension"), allow(dead_code))]
 
-use soilmotif_core::transition::{evaluate, interval_mean};
-use soilmotif_zarr::{SoilmotifReader, TransitionPixel, TransitionSpec};
+use soilmotif_core::transition::{evaluate, interval_mean, Domain, TransitionError, TransitionRef};
+use soilmotif_zarr::{PropertyTile, SoilmotifReader, TransitionPixel, TransitionSpec};
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::zarr_scan::{decode_tile, BoxErr, DecodedTile, Params, Tile};
@@ -53,6 +53,8 @@ pub(crate) struct Query {
     params: Params,
     spec: TransitionSpec,
     want: Want,
+    /// Property of the store with the organic matter to take off the mass.
+    organic: Option<(String, TransitionSpec)>,
 }
 
 /// `y`, `x`, then the parts. SQL does not tell `Clay` from `clay`.
@@ -76,13 +78,28 @@ pub(crate) fn rows<S: ?Sized + ReadableStorageTraits + 'static>(
     t: &Tile,
 ) -> Result<Vec<f64>, BoxErr> {
     let tile = decode_tile(r, &q.params, t)?;
-    tile_rows(&tile, &r.y()[t.y.clone()], &r.x()[t.x.clone()], q)
+    let organic = match &q.organic {
+        Some((property, spec)) => {
+            let [y, x] = [&t.y, &t.x].map(|r| r.start as u64..r.end as u64);
+            Some((spec, r.read_property_tile(property, y, x).map_err(err)?))
+        }
+        None => None,
+    };
+    let organic = organic.as_ref().map(|(spec, tile)| (*spec, tile));
+    tile_rows(&tile, organic, &r.y()[t.y.clone()], &r.x()[t.x.clone()], q)
 }
 
-fn tile_rows(tile: &DecodedTile, y: &[f64], x: &[f64], q: &Query) -> Result<Vec<f64>, BoxErr> {
+fn tile_rows(
+    tile: &DecodedTile,
+    organic: Option<(&TransitionSpec, &PropertyTile)>,
+    y: &[f64],
+    x: &[f64],
+    q: &Query,
+) -> Result<Vec<f64>, BoxErr> {
     let parts = q.spec.parts.len();
     let mut out = Vec::with_capacity(y.len() * x.len() * (parts + 2));
     let mut buffer = TransitionPixel::default();
+    let (mut organic_buffer, mut mineral) = (TransitionPixel::default(), Vec::new());
     let mut values = vec![0.0; parts];
     for (iy, &y) in y.iter().enumerate() {
         for (ix, &x_at) in x.iter().enumerate() {
@@ -97,7 +114,17 @@ fn tile_rows(tile: &DecodedTile, y: &[f64], x: &[f64], q: &Query) -> Result<Vec<
                 match q.want {
                     Want::At(z) => evaluate(&profile, &[z], &mut values),
                     Want::Mean { a, b, by_mass } => {
-                        let density = by_mass.then_some(density);
+                        let density = match organic {
+                            Some((spec, organic)) => {
+                                let organic = spec
+                                    .pixel(&tile.support, organic, pixel, &mut organic_buffer)
+                                    .map_err(|e| at_pixel(&e))?;
+                                mineral_density(&profile, density, organic, &mut mineral)
+                                    .map_err(|e| at_pixel(&format!("{e:?}")))?;
+                                Some(mineral.as_slice())
+                            }
+                            None => by_mass.then_some(density),
+                        };
                         interval_mean(&profile, &[a], &[b], density, &mut values)
                     }
                 }
@@ -108,6 +135,29 @@ fn tile_rows(tile: &DecodedTile, y: &[f64], x: &[f64], q: &Query) -> Result<Vec<
         }
     }
     Ok(out)
+}
+
+/// Fine-earth density of each horizon, less its mean share of organic matter.
+/// NaN where the horizon has no organic matter value.
+fn mineral_density(
+    profile: &TransitionRef<'_>,
+    fine_earth: &[f64],
+    organic: Option<(TransitionRef<'_>, &[f64])>,
+    out: &mut Vec<f64>,
+) -> Result<(), TransitionError> {
+    out.clear();
+    out.resize(fine_earth.len(), f64::NAN);
+    if let Some((organic, _)) = organic {
+        interval_mean(&organic, profile.top, profile.bottom, None, out)?;
+        let Domain::Bounded { high: all, .. } = organic.domain else {
+            return Err(TransitionError::InvalidDomain);
+        };
+        for (d, fine_earth) in out.iter_mut().zip(fine_earth) {
+            // `clamp` keeps NaN, `max` would turn it into 0.
+            *d = fine_earth * (1.0 - *d / all).clamp(0.0, 1.0);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "extension")]
@@ -121,7 +171,7 @@ mod vtab {
 
     use duckdb::core::{DataChunkHandle, LogicalTypeHandle, LogicalTypeId};
     use duckdb::vtab::{BindInfo, InitInfo, TableFunctionInfo, VTab};
-    use soilmotif_zarr::{EncodingKind, PropertyEntry};
+    use soilmotif_zarr::{DomainSpec, EncodingKind, PropertyEntry};
 
     use super::{column_names, err, Query, Want, F};
     use crate::zarr_scan::vtab::{f64_param, str_param};
@@ -156,11 +206,13 @@ mod vtab {
         if y_min > y_max || x_min > x_max {
             return Err(err("bbox requires y_min <= y_max and x_min <= x_max"));
         }
-        let by_mass = match str_param(b, "weighting", "depth").as_str() {
-            "depth" => false,
-            "fine_earth" => true,
-            w => return Err(err(format!("unknown weighting '{w}' (depth|fine_earth)"))),
-        };
+        let weighting = str_param(b, "weighting", "depth");
+        if !["depth", "fine_earth", "mineral"].contains(&weighting.as_str()) {
+            return Err(err(format!(
+                "unknown weighting '{weighting}' (depth|fine_earth|mineral)"
+            )));
+        }
+        let by_mass = weighting != "depth";
         let want = Want::new(
             f64_param(b, "z")?,
             f64_param(b, "z_a")?,
@@ -183,22 +235,50 @@ mod vtab {
         if metadata.encoding != EncodingKind::PlateauTransition {
             return Err(err("only encoding plateau_transition is supported"));
         }
-        let Some(PropertyEntry::Transition(spec)) = metadata.properties.get(&property) else {
-            let names: Vec<_> = metadata.properties.keys().map(String::as_str).collect();
-            return Err(err(format!(
-                "unknown property '{property}' (store holds {})",
-                names.join(", ")
-            )));
+        let find = |property: &str| match metadata.properties.get(property) {
+            Some(PropertyEntry::Transition(spec)) => Ok(spec.clone()),
+            _ => {
+                let names: Vec<_> = metadata.properties.keys().map(String::as_str).collect();
+                Err(err(format!(
+                    "unknown property '{property}' (store holds {})",
+                    names.join(", ")
+                )))
+            }
         };
+        let spec = find(&property)?;
         if by_mass && metadata.max_horizons > 1 && !has_mass {
             return Err(err("store lacks boundary_m, needed for weighting by mass"));
         }
-        let spec = spec.clone();
+        let organic = if weighting == "mineral" {
+            let property = str_param(b, "organic_matter", "om");
+            let spec = find(&property).map_err(|_| {
+                err(format!(
+                    "weighting 'mineral' needs organic matter, and the store has no property '{property}'"
+                ))
+            })?;
+            // The upper limit tells whether values are percent or fractions.
+            if ![100.0, 1.0]
+                .map(|high| DomainSpec::Bounded { low: 0.0, high })
+                .contains(&spec.domain)
+            {
+                return Err(err(format!(
+                    "organic matter '{property}' needs limits 0 to 100 (percent) or 0 to 1"
+                )));
+            }
+            Some((property, spec))
+        } else {
+            None
+        };
         for name in column_names(&spec.parts)? {
             b.add_result_column(name, LogicalTypeId::Double.into());
         }
         Ok(Bind {
-            query: Query { params, spec, want },
+            query: Query {
+                params,
+                spec,
+                want,
+                organic,
+            },
             source,
             tiles,
         })
@@ -258,7 +338,8 @@ mod vtab {
         }
 
         fn named_parameters() -> Option<Vec<(String, LogicalTypeHandle)>> {
-            let text = ["property", "weighting"].map(|n| (n, LogicalTypeId::Varchar));
+            let text =
+                ["property", "weighting", "organic_matter"].map(|n| (n, LogicalTypeId::Varchar));
             let number = ["z", "z_a", "z_b", "y_min", "y_max", "x_min", "x_max"]
                 .map(|n| (n, LogicalTypeId::Double));
             Some(
@@ -280,7 +361,8 @@ mod vtab {
 mod tests {
     use std::collections::BTreeMap;
 
-    use soilmotif_zarr::{DomainSpec, PropertyTile, ScaleKind, SupportTile, WidthSource};
+    use soilmotif_core::transition::Scale;
+    use soilmotif_zarr::{DomainSpec, ScaleKind, SupportTile, WidthSource};
 
     use super::*;
 
@@ -332,8 +414,9 @@ mod tests {
                 arrays: arrays.to_vec(),
             },
             want,
+            organic: None,
         };
-        tile_rows(&tile, &[45.0], &[-120.0, -119.0], &query).unwrap()
+        tile_rows(&tile, None, &[45.0], &[-120.0, -119.0], &query).unwrap()
     }
 
     #[test]
@@ -347,6 +430,29 @@ mod tests {
             assert!(rows[3..5] == [45.0, -119.0] && rows[5].is_nan());
         }
         assert!(rows_for(Want::At(152.5))[2].is_nan());
+    }
+
+    #[test]
+    fn mineral_mass_is_fine_earth_without_organic_matter() {
+        let profile = |plateau, high| TransitionRef {
+            top: &[0.0, 10.0],
+            bottom: &[10.0, 30.0],
+            plateau,
+            upper: &[0.0; 2],
+            lower: &[0.0; 2],
+            parts: 1,
+            domain: Domain::Bounded { low: 0.0, high },
+            scale: Scale::Original,
+        };
+        let texture = profile(&[20.0, 30.0], 100.0);
+        let mut out = Vec::new();
+        for (om, high) in &[([60.0, 2.0], 100.0), ([0.6, 0.02], 1.0)] {
+            let organic = Some((profile(om, *high), &[][..]));
+            mineral_density(&texture, &[0.5, 1.5], organic, &mut out).unwrap();
+            assert!((out[0] - 0.2).abs() < 1e-12 && (out[1] - 1.47).abs() < 1e-12);
+        }
+        mineral_density(&texture, &[0.5, 1.5], None, &mut out).unwrap();
+        assert!(out.len() == 2 && out.iter().all(|d| d.is_nan()));
     }
 
     #[test]
