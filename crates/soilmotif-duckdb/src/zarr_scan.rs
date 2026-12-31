@@ -1,6 +1,6 @@
 //! `read_soilmotif_zarr` table function.
 //!
-//! Contract: see planning/tasks/12.1.1.todo.md. Required bbox
+//! Required bbox
 //! (`y_min`, `y_max`, `x_min`, `x_max`, inclusive on pixel-centre coordinates); an empty
 //! intersection yields zero rows. Only subchunk tiles that can intersect the bbox are read.
 //!

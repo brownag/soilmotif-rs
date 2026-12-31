@@ -23,5 +23,5 @@ Parameter gradients are analytical. A family without a tractable analytical grad
 * Each derivation must be maintained alongside its evaluator; new families need a derivation before they support gradient-based fitting.
 
 ## Notes
-* 2026-12-13: All current shape families have gradients. Piecewise behavior follows the value evaluator's branch; conventions are recorded in `planning/STATE_4.md`.
+* 2026-12-13: All current shape families have gradients. Piecewise behavior follows the value evaluator's branch.
 * 2026-12-13: Natural cubic spline gradients use a per-query adjoint solve.

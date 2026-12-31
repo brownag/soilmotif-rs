@@ -24,4 +24,4 @@ The workspace, `soilmotif-core`, and `soilmotif-r` remain at `rust-version = "1.
 * Every manifest change must run `LOCK-UPDATE` with the fallback resolver and verify `cargo +1.81.0 build -p soilmotif-r --features ffi --locked` to catch accidental MSRV creep in shared transitive crates.
 
 ## Notes
-* 2026-12-13: Established in Plan 7 (`e07391a`, `f373135`). Documented in `AGENTS.md` under `Infrastructure`.
+* 2026-12-13: Established in Plan 7 (`a118055`, `8a496a6`). Documented in `AGENTS.md` under `Infrastructure`.

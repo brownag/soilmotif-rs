@@ -60,7 +60,7 @@ from DuckDB's `threads` setting and the process's CPU allocation. Unset or
 zero disables the pool. The default policy is `serial`; HTTP scans always
 decode serially.
 
-On the [measured 2000×2000 fixture](../../planning/SCAN_PERFORMANCE.md#2026-12-17--duckdb-decode-policies-and-actual-writer-layout-g33g36),
+On a measured 2000×2000 fixture,
 both opt-in policies helped isolated full scans. Under concurrent load, the
 effect depended on the store layout, CPU allocation and worker budget.
 Compare both client latency and whole-batch time against `serial` with your

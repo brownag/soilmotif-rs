@@ -93,12 +93,11 @@ cargo fmt --manifest-path experiments/uncertainty-quantiles/cpu/Cargo.toml -- --
 ## 780M sweep
 
 Host `thinkpad-P14S`: Ryzen 7 PRO 8840HS (AVX-512, SIMD level `Avx512`), Radeon 780M (RADV
-PHOENIX, driver `104865800`, Vulkan API 1.4.318). Code at commit `a762ecf`, clean tree.
+PHOENIX, driver `104865800`, Vulkan API 1.4.318). Code at commit `fb478f1`, clean tree.
 Thread counts `1, 8, 16` (8 physical cores, 16 logical). One first run and 5 warm repeats for CPU
 and GPU; each GPU first run is checked before timing. Median in ms; the CPU column is the fastest
 warm median over thread counts, with the thread count in parentheses. All 12 points measured; `f64` mismatches 0 on the first 4,096 pixels of every point, and every 4,096-pixel block of
-every point is bitwise equal to the first block. Sweep wall time 182 s. Raw JSON:
-`planning/data/21-sweep-780m.json`.
+every point is bitwise equal to the first block. Sweep wall time 182 s.
 
 | N | pixels | CPU query ms (threads) | f64 upload ms | f64 dispatch ms | f64 readback ms | f64 resident ms | f64 round trip ms | f64 break-even | f32 resident ms | f32 max abs err |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -143,7 +142,7 @@ R9700 outcome: see "R9700 results" at the end. The G41 verdict there is NO-GO.
 
 ## Replay on the R9700 host
 
-Precondition met: the branch was on the host at `a5ec69f`. Host, driver and toolchain are in
+Precondition met: the branch was on the host at `0bb7323`. Host, driver and toolchain are in
 "R9700 results". The SHA256SUMS block below is the laptop's input checksum list.
 
 ```sh
@@ -193,14 +192,13 @@ b9c6e8c33a8c9ec31e0283d2bc1e1ad250dc86d6f2981a4d92c64426affaf2bd  golden/pixels.
 - Device: `AMD Radeon AI PRO R9700 (RADV GFX1201)`, Mesa 25.2.8, driver 104865800, Vulkan API
   1.4.318, device-local heap 32,061,259,776 B.
 - Toolchain: rustc and cargo 1.99.1, glslc shaderc 2023.8-1build1, uv 0.11.7, NumPy 2.5.3.
-- Code: commit `a5ec69f`, clean tree. The last code change was `3aae3df`.
+- Code: commit `0bb7323`, clean tree.
 - Cases regenerated; `SHA256SUMS` matched the block above. Crate tests: 8 passed. `fmt --check`
   passed. Oracle exit 0 on all four cases.
 - Parity on the R9700, `f64`: golden, edge, edge_ascending and base each had 0 mismatches.
   Maximum error 2.842e-14 (base). Sweep self-test passed.
 - Sweep: run once, exit 0, 12 of 12 points measured. The sweep's own `f64` parity had 0
   mismatches on 4,096 checked pixels per point. Every block was bitwise equal to the first.
-  Raw JSON: `planning/data/21-sweep-r9700.json`.
 - CPU: thread counts 1, 16 and 32; SIMD level `Avx512`. Each CPU column is the fastest warm
   median over those counts.
 - Table (`sweep.py --markdown`):

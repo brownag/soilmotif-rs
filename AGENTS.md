@@ -29,13 +29,13 @@ For a focused Rust check, run `cargo test -p soilmotif-core --test <test-target>
 | `reference/soilmotif_ref/` | Python numerical reference and fixture generators |
 | `reference/tests/` | Python reference tests |
 | `tests/golden/` | Shared numerical fixtures |
-| `planning/` | Goals, execution plans, task records, and numerical design notes |
+| `planning/` | A separate private Git repository, ignored here: goals, execution plans, task records, and design notes. Clones and worktrees of this repository do not contain it |
 
 ## Workflows
 
 For numerical changes, check the corresponding reference implementation and fixture provenance. Regenerate affected fixtures with their documented generator where available, inspect the resulting diffs, then run the relevant reference and Rust tests.
 
-For work organized into planning waves, use the execution plan for scope and acceptance checks, `planning/tasks/` for task records, and the matching state file for verification results.
+Never add `planning/` to this repository. Commit planning changes with `git -C planning`, and keep plan, wave, goal and task numbers out of new code, documentation and commit messages here. For work organized into planning waves, use the execution plan for scope and acceptance checks, `planning/tasks/` for task records, and the matching state file for verification results.
 
 For R changes, edit only here, then in {soilmotif} run `make sync` (sync script, then `savvy-cli update . src/rust/soilmotif-r`) and `tools/vendor-rust.sh` after the last sync. Never hand-edit the copied `src/rust/`.
 

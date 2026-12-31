@@ -26,4 +26,4 @@ Batch CSR spline and stock kernels live in `soilmotif_core::csr` (`no_std`, allo
 * `FitRef::bounds` and `QuadCoeffs` remain `f32` in core (ADR 0002) and widen to `Float64` at the Arrow `RecordBatch` output boundary.
 
 ## Notes
-* 2026-12-13: Implemented in Plan 7 (`ced5b61`, `e07391a`, `a5db5a1`). `soilmotif-arrow` parity tests (`tests/parity.rs`) verify bit-for-bit equality against `soilmotif-r::mpspline` and golden parity within `1e-6 + 1e-4 * |ref|` on `tests/golden/mpspline_parity.json`.
+* 2026-12-13: Implemented in Plan 7 (`e1c81ca`, `a118055`, `091c1f8`). `soilmotif-arrow` parity tests (`tests/parity.rs`) verify bit-for-bit equality against `soilmotif-r::mpspline` and golden parity within `1e-6 + 1e-4 * |ref|` on `tests/golden/mpspline_parity.json`.
