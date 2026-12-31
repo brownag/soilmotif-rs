@@ -1,10 +1,27 @@
 # soilmotif-core
 
-Scalar spline routines for soil profiles. The crate fits an equal-area quadratic spline to horizon means. It then evaluates the spline at a depth, or takes the mean over an interval. Batch functions work on compressed rows of many profiles. Outputs go into slices that the caller allocates.
+Scalar soil-profile math in Rust: equal-area spline fits to horizon data, depth-to-mass mapping, carbon stock, sigmoid motifs, parametric depth shapes, physically parameterized depth functions, an ILR transform, and fPCA integrals. Batch functions work on compressed rows of many profiles. Outputs go into slices that the caller allocates.
 
 The crate builds as `no_std`. It has no Cargo features.
 
 Rust 1.81 or later.
+
+## Modules
+
+| Module | Computes |
+| --- | --- |
+| `spline` | Gapped equal-area quadratic spline fitting, evaluation and interval means |
+| `csr` | Batch spline fitting, evaluation and stock over compressed rows of profiles |
+| `mapping` | Conversion between depth (cm) and cumulative fine-earth mass |
+| `integrate` | Soil-carbon stock integration |
+| `motif` | Sigmoid-staircase motif evaluation and integration |
+| `motif_fit` | Levenberg–Marquardt fitting of sigmoid-staircase motifs |
+| `shape` | Shared depth-shape API: parameter layouts and validation |
+| `shape_curves` | Value evaluators for the parametric shape families |
+| `shape_splines` | Monotone and restricted cubic spline depth shapes and their derivatives |
+| `ilr` | Three-part Helmert isometric log-ratio transform and its inverse |
+| `depth_function` | Depth functions in property units: evaluation, interval mean and integral, parameter gradients |
+| `fpca` | Definite integrals from tabulated fPCA basis antiderivatives |
 
 ## Example
 
