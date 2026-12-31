@@ -15,10 +15,11 @@ use zarrs::storage::ReadableWritableStorageTraits;
 
 use crate::error::ZarrError;
 use crate::quantize::{
-    encode_f32_bytes, validate_codec, zarrs_data_type, zarrs_fill_value, zarrs_sharding_codec,
-    DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
+    encode_f32_bytes, stored_value, validate_codec, zarrs_data_type, zarrs_fill_value,
+    zarrs_sharding_codec, DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
 };
 use crate::schema::{CodecSpec, EncodingKind, PropertyEntry, SoilmotifMetadata};
+use crate::transition::{DomainSpec, ScaleKind, TransitionSpec};
 
 /// Default inner subchunk shape `(horizon, y, x)` for `soilmotif.v1` 3D arrays.
 pub const DEFAULT_SUBCHUNK_SHAPE: [u64; 3] = [1, 64, 64];
@@ -348,6 +349,9 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
             },
         };
         validate_codec(codec)?;
+        if let PropertyEntry::Transition(spec) = entry {
+            check_transition_values(spec, &name, values, codec, data)?;
+        }
         let arr = write_sharded_f32_array(
             storage.clone(),
             &name,
@@ -386,6 +390,45 @@ fn to_chunk_shape(dims: &[u64]) -> Result<ChunkShape, ZarrError> {
             })
         })
         .collect::<Result<Vec<_>, _>>()
+}
+
+/// Refuse values of a transition array that `codec` would store as something the
+/// reader takes for other data: a missing horizon as a number, or a log-ratio
+/// plateau as one of its limits.
+fn check_transition_values(
+    spec: &TransitionSpec,
+    name: &str,
+    values: &[f32],
+    codec: CodecSpec,
+    data: &SoilmotifGridData<'_>,
+) -> Result<(), ZarrError> {
+    let is_plateau = spec.arrays[..spec.parts.len()].iter().any(|a| a == name);
+    let (low, high) = match spec.domain {
+        DomainSpec::Bounded { low, high } => (low, high),
+        // Another part can be too small to change the sum in `f32`.
+        DomainSpec::Composition { total } => (0.0, total.next_up()),
+    };
+    let n_pixels = data.z_max.len();
+    let edge = |cell: usize| {
+        let inner = data.boundary_z.and_then(|z| z.get(cell));
+        *inner.unwrap_or(&data.z_max[cell % n_pixels])
+    };
+    for (cell, &v) in values.iter().enumerate() {
+        let stored = stored_value(v, codec);
+        if v.is_nan() && !stored.is_nan() {
+            return Err(ZarrError::InvalidMetadata(format!(
+                "array '{name}' has missing horizons (NaN), which its codec cannot store"
+            )));
+        }
+        let top = cell.checked_sub(n_pixels).map_or(0.0, edge);
+        let on_limit = f64::from(stored) <= low || f64::from(stored) >= high;
+        if is_plateau && spec.scale == ScaleKind::LogRatio && on_limit && edge(cell) > top {
+            return Err(ZarrError::InvalidMetadata(format!(
+                "array '{name}': plateau {v} is stored as {stored}, on a limit, which a log-ratio profile cannot use"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn collect_declared_arrays(

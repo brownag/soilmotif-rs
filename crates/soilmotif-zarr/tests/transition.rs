@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use soilmotif_core::transition::{evaluate, fit, interval_mean, Domain, Scale, Widths};
 use soilmotif_zarr::{
-    write_soilmotif_store, DomainSpec, EncodingKind, FidelityKind, PropertyEntry, ScaleKind,
-    SoilmotifGridData, SoilmotifMetadata, SoilmotifReader, TransitionPixel, TransitionSpec,
-    WidthSource, WriterConfig, SCHEMA_VERSION_V1,
+    write_soilmotif_store, CodecSpec, DomainSpec, EncodingKind, FidelityKind, PropertyEntry,
+    ScaleKind, SoilmotifGridData, SoilmotifMetadata, SoilmotifReader, TransitionPixel,
+    TransitionSpec, WidthSource, WriterConfig, SCHEMA_VERSION_V1,
 };
 use tempfile::TempDir;
 use zarrs::filesystem::FilesystemStore;
@@ -179,4 +179,70 @@ fn metadata_rejects_a_property_of_another_encoding() {
     assert!(md.validate().is_ok());
     md.encoding = EncodingKind::PiecewiseQuadMassSpace;
     assert!(md.validate().is_err());
+}
+
+/// Write one pixel of a bounded log-ratio property and read it back.
+fn write_bounded(om: &[f32], codec: Option<CodecSpec>) -> Result<bool, String> {
+    let mut md = metadata(ScaleKind::LogRatio);
+    md.max_horizons = om.len();
+    let arrays = ["om", "om_upper", "om_lower"].map(String::from);
+    let spec = TransitionSpec {
+        units: "percent".to_string(),
+        parts: vec!["om".to_string()],
+        domain: DomainSpec::Bounded {
+            low: 0.0,
+            high: 100.0,
+        },
+        scale: ScaleKind::LogRatio,
+        width_source: WidthSource::Assumed,
+        replacement: None,
+        arrays: arrays.to_vec(),
+    };
+    md.properties = BTreeMap::from([("om".into(), PropertyEntry::Transition(spec.clone()))]);
+    let ramps = vec![0.0; om.len()];
+    let edges: Vec<f32> = (1..om.len()).map(|h| h as f32 * 10.0).collect();
+    let bottom = [om.len() as f32 * 10.0];
+    let data = SoilmotifGridData {
+        metadata: &md,
+        y: &[0.0],
+        x: &[0.0],
+        z_max: &bottom,
+        m_max: &bottom,
+        boundary_m: None,
+        boundary_z: Some(&edges),
+        arrays: arrays.iter().cloned().zip([om, &ramps, &ramps]).collect(),
+    };
+    let dir = TempDir::new().unwrap();
+    let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
+    let mut config = WriterConfig::default();
+    if let Some(codec) = codec {
+        config.array_codecs.insert("om".into(), codec);
+    }
+    write_soilmotif_store(storage.clone(), &data, &config).map_err(|e| e.to_string())?;
+    let reader = SoilmotifReader::open(storage).unwrap();
+    let support = reader.read_support_tile(0..1, 0..1).unwrap();
+    let tile = reader.read_property_tile("om", 0..1, 0..1).unwrap();
+    let mut buffer = TransitionPixel::default();
+    let profile = spec.pixel(&support, &tile, 0, &mut buffer).unwrap();
+    Ok(profile.is_some_and(|(p, _)| p.top.len() == om.iter().filter(|v| !v.is_nan()).count()))
+}
+
+#[test]
+fn values_that_a_codec_would_change_in_meaning_are_refused() {
+    let i16_codec = CodecSpec::FixedScaleOffsetI16 {
+        offset: 50.0,
+        scale: 600.0,
+    };
+    // What is written can be read, with every horizon that has data.
+    for codec in [None, Some(CodecSpec::Float16), Some(i16_codec)] {
+        assert_eq!(write_bounded(&[60.0, 2.5], codec), Ok(true));
+    }
+    assert_eq!(write_bounded(&[60.0, f32::NAN, 2.5], None), Ok(true));
+    let refused = |om: &[f32], codec, text: &str| {
+        let e = write_bounded(om, codec).unwrap_err();
+        assert!(e.contains(text), "{e}");
+    };
+    refused(&[60.0, f32::NAN, 2.5], Some(i16_codec), "missing horizons");
+    refused(&[60.0, 99.99], Some(CodecSpec::Float16), "on a limit");
+    refused(&[60.0, 100.0], None, "on a limit");
 }
