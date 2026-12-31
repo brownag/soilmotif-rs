@@ -3,6 +3,12 @@ name = "soilmotif-core"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+description = "Scalar equal-area spline fitting, depth evaluation and carbon stock for soil profiles"
+license = "MIT"
+repository = "https://github.com/brownag/soilmotif-rs"
+keywords = ["soil", "spline", "depth-function", "carbon-stock", "pedometrics"]
+categories = ["science", "mathematics", "no-std"]
+include = ["/src", "/README.md", "/LICENSE"]
 
 [lib]
 crate-type = ["rlib"]
