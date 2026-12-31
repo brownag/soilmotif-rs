@@ -15,10 +15,10 @@ pub use ffi::{
     export_record_batch, export_stream, import_horizon_batch, import_horizon_stream,
     import_record_batch, import_stream, import_stream_from_raw,
 };
-pub use input::{horizons_to_csr, CsrBatch, IdColumn};
+pub use input::{horizon_density, horizons_to_csr, CsrBatch, IdColumn, Weighting};
 pub use output::{
     eval_to_record_batch, fit_batch, fit_to_record_batch, interval_mean_to_record_batch,
-    stock_to_record_batch, FitBatch,
+    stock_to_record_batch, weighted_interval_mean_to_record_batch, FitBatch,
 };
 
 /// Error returned when validating Arrow inputs or running core CSR kernels.

@@ -19,7 +19,8 @@ use soilmotif_core::transition::{
     evaluate, fit, interval_mean, overshoot, Domain, Scale, TransitionError, TransitionRef, Widths,
 };
 
-use crate::input::{borrow_f64_column, borrow_id_column, require_column};
+pub use crate::input::Weighting;
+use crate::input::{borrow_f64_column, borrow_id_column, horizon_density, require_column};
 use crate::ArrowAdapterError;
 
 /// What a zero part, or a bounded value on a limit, becomes before the fit.
@@ -48,17 +49,6 @@ pub struct TransitionOptions {
     /// Used where `width_below` is absent or null; see [`Widths::relative`].
     pub relative_width: f64,
     pub replacement: Replacement,
-}
-
-/// What an interval mean is weighted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Weighting {
-    Depth,
-    /// `bd * (1 - rf)`: for shares of the fine earth, such as organic matter.
-    FineEarth,
-    /// `bd * (1 - rf) * (1 - om / 100)`: for shares of the mineral fine earth,
-    /// such as sand, silt and clay.
-    Mineral,
 }
 
 /// Error from the transition functions.
@@ -533,34 +523,14 @@ impl TransitionBatch {
         intervals: &[(f64, f64)],
         weighting: Weighting,
     ) -> Result<RecordBatch, TransitionBatchError> {
-        let density = self.density(weighting)?;
+        let density = horizon_density(&self.batch, weighting)?
+            .map(|d| self.rows.iter().map(|&r| d[r]).collect::<Vec<_>>());
         let (tops, bottoms): (Vec<f64>, Vec<f64>) = intervals.iter().copied().unzip();
         let values = self.for_profiles(intervals.len(), |i, out| {
             let d = density.as_ref().map(|d| &d[self.profiles[i].clone()]);
             interval_mean(&self.profile(i), &tops, &bottoms, d, out)
         })?;
         self.long_batch(&["z_top", "z_bottom"], &[&tops, &bottoms], values)
-    }
-
-    fn density(&self, weighting: Weighting) -> Result<Option<Vec<f64>>, TransitionBatchError> {
-        if weighting == Weighting::Depth {
-            return Ok(None);
-        }
-        let read = |name: &str, high: f64| {
-            let v = nullable_f64(&self.batch, name)?;
-            match v.iter().position(|&v| v < 0.0 || v > high) {
-                Some(row) => setting(format!("column '{name}' is out of range at row {row}")),
-                None => Ok(v),
-            }
-        };
-        let (bd, rf) = (read("bd", f64::MAX)?, read("rf", 1.0)?);
-        let om = match weighting {
-            Weighting::Mineral => Some(read("om", 100.0)?),
-            _ => None,
-        };
-        let mass =
-            |&r: &usize| bd[r] * (1.0 - rf[r]) * om.as_ref().map_or(1.0, |om| 1.0 - om[r] / 100.0);
-        Ok(Some(self.rows.iter().map(mass).collect()))
     }
 
     fn for_profiles(

@@ -386,6 +386,35 @@ pub fn interval_mean_to_record_batch(
     fit: &FitBatch<'_>,
     intervals: &[(f64, f64)],
 ) -> Result<RecordBatch, ArrowAdapterError> {
+    interval_batch(fit, intervals, |values| {
+        core_csr::interval_mean_csr(&fit.as_fit_ref(), intervals, values)
+            .map_err(|e| ArrowAdapterError::from_csr(e, None, None))
+    })
+}
+
+/// Like [`interval_mean_to_record_batch`], weighted by mass.
+///
+/// `csr` is the input of `fit`, and `density` the mass per cm of each of its rows,
+/// from [`crate::horizon_density`]. See
+/// [`soilmotif_core::csr::weighted_interval_mean_csr`] for what yields NaN.
+pub fn weighted_interval_mean_to_record_batch(
+    fit: &FitBatch<'_>,
+    csr: &CsrBatch<'_>,
+    density: &[f64],
+    intervals: &[(f64, f64)],
+) -> Result<RecordBatch, ArrowAdapterError> {
+    let csr = csr.as_csr_ref();
+    interval_batch(fit, intervals, |values| {
+        core_csr::weighted_interval_mean_csr(&fit.as_fit_ref(), &csr, density, intervals, values)
+            .map_err(|e| ArrowAdapterError::from_csr(e, Some(&csr), None))
+    })
+}
+
+fn interval_batch(
+    fit: &FitBatch<'_>,
+    intervals: &[(f64, f64)],
+    means: impl FnOnce(&mut [f64]) -> Result<(), ArrowAdapterError>,
+) -> Result<RecordBatch, ArrowAdapterError> {
     let n = fit.n_profiles();
     let m = intervals.len();
     let total = n.checked_mul(m).ok_or_else(|| {
@@ -400,8 +429,7 @@ pub fn interval_mean_to_record_batch(
     })?;
 
     let mut values = vec![0.0f64; total];
-    core_csr::interval_mean_csr(&fit.as_fit_ref(), intervals, &mut values)
-        .map_err(|e| ArrowAdapterError::from_csr(e, None, None))?;
+    means(&mut values)?;
 
     let id_col = fit
         .ids

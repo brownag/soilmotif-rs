@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
 use soilmotif_arrow::transition::{fit_transitions, Replacement, TransitionOptions, Weighting};
+use soilmotif_arrow::{horizon_density, ArrowAdapterError};
 use soilmotif_core::transition::{Domain, Scale};
 
 fn f64s(v: Vec<Option<f64>>) -> ArrayRef {
@@ -241,4 +242,27 @@ fn a_part_cannot_share_a_name_with_an_output_column() {
         .contains("'depth'"));
     // Only `evaluate` has a `depth` column.
     assert!(fit.interval_mean(&[(0.0, 5.0)], Weighting::Depth).is_ok());
+}
+
+#[test]
+fn names_the_profile_of_a_mass_out_of_range() {
+    let batch = RecordBatch::try_from_iter([
+        (
+            "id",
+            Arc::new(StringArray::from(vec!["a", "a", "b", "c"])) as _,
+        ),
+        ("bd", Arc::new(Float64Array::from(vec![1.0; 4])) as _),
+        (
+            "rf",
+            Arc::new(Float64Array::from(vec![0.0, 0.5, 0.1, -0.1])) as _,
+        ),
+    ])
+    .unwrap();
+    let Err(ArrowAdapterError::Core { source, message }) =
+        horizon_density(&batch, Weighting::FineEarth)
+    else {
+        panic!("expected a core error");
+    };
+    assert_eq!(source.profile, 2);
+    assert_eq!(message, "column 'rf' is out of range at row 3");
 }

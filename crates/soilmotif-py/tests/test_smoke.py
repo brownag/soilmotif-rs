@@ -31,3 +31,40 @@ def test_invalid_input_raises_value_error():
     bad = _table(id=pa.array([1, 1, 1, 0, 0], pa.int64()))  # unsorted ids
     with pytest.raises(ValueError):
         soilmotif_py.stock_batch(bad, [(0.0, 100.0)])
+
+
+def test_interval_mean_weighting():
+    table = pa.table(
+        {
+            "id": [0, 0, 1, 1],
+            "top": [0.0, 10.0, 0.0, 10.0],
+            "bottom": [10.0, 30.0, 10.0, 30.0],
+            "value": [60.0, 2.0, 60.0, 2.0],
+            "bd": [0.2, 1.5, 0.2, 1.5],
+            "rf": [0.0, 0.0, 0.0, 0.5],
+            "om": [50.0, 0.0, 50.0, None],
+        }
+    )
+
+    def mean(t=table, **kw):
+        out = soilmotif_py.interval_mean_batch(t, [(0, 30), (0, 10)], lambda_val=0.0, **kw)
+        return out.to_pydict()["value"]
+
+    # Mass per layer: 2 and 30, 2 and 15; without organic matter 1 and 30.
+    assert mean() == pytest.approx([64 / 3, 60, 64 / 3, 60], abs=1e-4)
+    assert mean(weighting="fine_earth") == pytest.approx([180 / 32, 60, 150 / 17, 60], abs=1e-4)
+    mineral = mean(weighting="mineral")
+    assert mineral[:2] == pytest.approx([120 / 31, 60], abs=1e-4)
+    assert mineral[2] != mineral[2]  # no `om` in the second horizon
+    assert mineral[3] == pytest.approx(60, abs=1e-4)
+
+    # A separate setting, which changes the smoothing only.
+    assert mean(mass_weighted=True) == pytest.approx(mean(), abs=1e-4)
+
+    with pytest.raises(ValueError, match="weighting must be"):
+        mean(weighting="mass")
+    with pytest.raises(ValueError, match="missing required column 'om'"):
+        mean(table.drop_columns("om"), weighting="mineral")
+    bad = table.set_column(5, "rf", [[0.0, 0.0, 0.0, 1.5]])
+    with pytest.raises(ValueError, match="column 'rf' is out of range at row 3"):
+        mean(bad, weighting="fine_earth")
