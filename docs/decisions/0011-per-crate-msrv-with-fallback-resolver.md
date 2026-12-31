@@ -25,3 +25,4 @@ The workspace, `soilmotif-core`, and `soilmotif-r` remain at `rust-version = "1.
 
 ## Notes
 * 2026-12-13: Established in Plan 7 (`a118055`, `8a496a6`). Documented in `AGENTS.md` under `Infrastructure`.
+* 2026-12-31: `soilmotif-r` left this workspace and requires Rust 1.85 (ADR 0014). `soilmotif-core` stays at 1.81, and its tests are now the 1.81 check. The sync script no longer exists.

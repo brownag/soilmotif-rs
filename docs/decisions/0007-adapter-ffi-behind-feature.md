@@ -26,3 +26,4 @@ Keep input validation, layout conversion, and batching over core calls in plain 
 * 2026-12-13: `soilmotif-r` uses savvy 0.11 with feature `ffi = ["dep:savvy"]`; wrappers live in `src/ffi.rs` and a `#[cfg(feature = "ffi")] mod ffi` inside `src/mpspline.rs`. The R build passes `--features ffi`.
 * 2026-12-13: Numeric wrapper arguments accept integer or double (`NumericSexp`/`NumericScalar`).
 * Plan 17: The default R package build enables `ffi` on Rust 1.81. The opt-in `arrow` feature implies `ffi`, adds the nanoarrow stream boundary, and uses Rust 1.89. The stream boundary hands batching to plain Rust reader logic.
+* 2026-12-31: `soilmotif-r` is now developed in {soilmotif} at `src/rust/` (ADR 0014). It keeps this structure. Its default build needs Rust 1.85, and the `arrow` feature still needs 1.89.
