@@ -430,6 +430,9 @@ pub fn interval_means_csr(
 /// mean over interval `j`. Intervals that are invalid or extend outside a
 /// profile's fitted extent yield `f64::NAN`. Caller must supply
 /// `out.len() >= fit.n_profiles() * intervals.len()`.
+///
+/// Means weight by depth, whatever fidelity the fit used, and are means of the
+/// values as given: a mean of pH is not the pH of the mean acidity.
 pub fn interval_mean_csr(
     fit: &FitRef<'_>,
     intervals: &[(f64, f64)],
@@ -450,6 +453,79 @@ pub fn interval_mean_csr(
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
             out[row + j] = interval_mean(s, b, z_top, z_bottom)
                 .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+        }
+    }
+    Ok(())
+}
+
+/// Mean of the fitted spline over each `(z_top, z_bottom)` interval, weighted by mass.
+///
+/// `csr` is the input of `fit`. `density` has one value per row of `csr`: the mass
+/// per cm that carries the property, in any unit. For organic matter that is bulk
+/// density times (1 - rock fragments); for sand, silt and clay, that times
+/// (1 - organic matter). Output is laid out as in [`interval_mean_csr`].
+///
+/// The curve is the one that [`eval_csr`] evaluates. [`stock_csr`] fits another
+/// curve, in cumulative mass, so a stock is not exactly this mean times the mass.
+///
+/// An interval that horizons do not fully cover, that touches a horizon with a NaN
+/// density, or that has no mass yields `f64::NAN`. A gap between horizons has no
+/// known mass, so intervals across it yield `f64::NAN` as well.
+pub fn weighted_interval_mean_csr(
+    fit: &FitRef<'_>,
+    csr: &CsrRef<'_>,
+    density: &[f64],
+    intervals: &[(f64, f64)],
+    out: &mut [f64],
+) -> Result<(), CsrError> {
+    fit.validate()?;
+    csr.validate()?;
+    let n_profiles = fit.n_profiles();
+    if csr.n_profiles() != n_profiles {
+        return Err(err(CsrErrorKind::InconsistentFit, 0));
+    }
+    if density.len() != csr.value.len() {
+        return Err(err(CsrErrorKind::ColumnLengthMismatch, 0));
+    }
+    let required = n_profiles
+        .checked_mul(intervals.len())
+        .ok_or_else(|| err(CsrErrorKind::OutputCapacityExceeded, 0))?;
+    if out.len() < required {
+        return Err(err(CsrErrorKind::OutputCapacityExceeded, 0));
+    }
+
+    for i in 0..n_profiles {
+        let r = csr.range(i);
+        if density[r.clone()]
+            .iter()
+            .any(|&d| d < 0.0 || d.is_infinite())
+        {
+            return Err(err(CsrErrorKind::Mapping(MappingError::InvalidMass), i));
+        }
+        let (s, b) = fit.profile(i);
+        let row = i * intervals.len();
+        for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
+            let (mut reached, mut mass, mut sum) = (z_top, 0.0, 0.0);
+            for k in r.clone() {
+                // The fit holds its edges as f32.
+                let from = z_top.max(f64::from(csr.top[k] as f32));
+                let to = z_bottom.min(f64::from(csr.bottom[k] as f32));
+                if to <= from {
+                    continue;
+                }
+                if from == reached {
+                    reached = to;
+                }
+                let m = density[k] * (to - from);
+                mass += m;
+                sum += m * interval_mean(s, b, from, to)
+                    .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+            }
+            out[row + j] = if reached == z_bottom && mass > 0.0 {
+                sum / mass
+            } else {
+                f64::NAN
+            };
         }
     }
     Ok(())
