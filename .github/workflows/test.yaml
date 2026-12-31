@@ -1,0 +1,69 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  published:
+    name: Published crates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test -p soilmotif-core -p soilmotif-simd -p soilmotif-arrow --locked
+      - run: cargo +stable test -p soilmotif-simd --no-default-features --locked
+
+  minimum-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.81.0 --profile minimal --component rustfmt --target wasm32-unknown-unknown
+      - run: rustup toolchain install 1.89.0 --profile minimal --target wasm32-unknown-unknown
+      - run: cargo +1.81.0 fmt --all -- --check
+      - run: cargo +1.81.0 test -p soilmotif-core --locked
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      - run: cargo +1.89.0 test -p soilmotif-simd -p soilmotif-arrow -p soilmotif-py --locked
+      - run: cargo +1.89.0 test -p soilmotif-arrow --no-default-features --locked
+      - name: Build without the standard library
+        run: |
+          cargo +1.81.0 build -p soilmotif-core --no-default-features --target wasm32-unknown-unknown --locked
+          cargo +1.89.0 build -p soilmotif-simd --no-default-features --features simd --target wasm32-unknown-unknown --locked
+
+  adapters:
+    name: Zarr and DuckDB crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - run: cargo +1.91.0 test -p soilmotif-zarr -p soilmotif-duckdb --locked
+
+  reference:
+    name: Python reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run uv run --project reference pytest reference/tests -q
