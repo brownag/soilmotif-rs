@@ -124,8 +124,8 @@ fn stored_profiles_give_the_fitted_values_back() {
             y: &[0.0],
             x: &[0.0, 1.0, 2.0, 3.0],
             z_max: &z_max,
-            m_max: &[f32::NAN; PIXELS],
-            boundary_m: None,
+            m_max: &z_max,
+            boundary_m: Some(&boundary_z),
             boundary_z: None,
             arrays: spec
                 .arrays
@@ -150,10 +150,12 @@ fn stored_profiles_give_the_fitted_values_back() {
         let mut buffer = TransitionPixel::default();
         for (x, expected) in expected.iter().enumerate() {
             let got = spec.pixel(&support, &tile, x, &mut buffer).unwrap();
-            let (Some(got), Some((values, top, bottom, means))) = (got, expected) else {
+            let (Some((got, density)), Some((values, top, bottom, means))) = (got, expected) else {
                 assert!(expected.is_none(), "pixel {x}");
                 continue;
             };
+            // 1.0 g/cm2 per cm in every horizon; see `boundary_m`.
+            assert!(density.iter().all(|d| (d - 1.0).abs() < 1e-6));
             let mut back = vec![0.0; values.len()];
             evaluate(&got, &depths, &mut back).unwrap();
             for (a, b) in back.iter().zip(values) {

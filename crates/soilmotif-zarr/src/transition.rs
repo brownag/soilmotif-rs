@@ -76,6 +76,7 @@ pub struct TransitionPixel {
     plateau: Vec<f64>,
     upper: Vec<f64>,
     lower: Vec<f64>,
+    density: Vec<f64>,
 }
 
 impl TransitionSpec {
@@ -108,14 +109,16 @@ impl TransitionSpec {
     /// Profile of `pixel` (`iy * nx + ix`) in a tile, ready for
     /// `soilmotif_core::transition`, or `None` where the pixel has no data.
     ///
-    /// Horizons without thickness or with a NaN plateau are left out.
+    /// Horizons without thickness or with a NaN plateau are left out. The second
+    /// value is the mass per cm of each horizon, from `boundary_m` and `m_max`,
+    /// for mass-weighted means. It is NaN where the store has no mass.
     pub fn pixel<'b>(
         &self,
         support: &SupportTile,
         tile: &PropertyTile,
         pixel: usize,
         buffer: &'b mut TransitionPixel,
-    ) -> Result<Option<TransitionRef<'b>>, ZarrError> {
+    ) -> Result<Option<(TransitionRef<'b>, &'b [f64])>, ZarrError> {
         let missing =
             |name: &str| ZarrError::InvalidMetadata(format!("tile lacks '{name}' for this pixel"));
         let (nh, n_pixels) = (tile.n_horizons, tile.ny * tile.nx);
@@ -133,11 +136,12 @@ impl TransitionSpec {
             &mut b.plateau,
             &mut b.upper,
             &mut b.lower,
+            &mut b.density,
         ] {
             v.clear();
         }
         let (plateaus, ramps) = self.arrays.split_at(self.parts.len());
-        let mut top = 0.0;
+        let (mut top, mut mass_top) = (0.0, 0.0);
         for h in 0..nh {
             let bottom = if h + 1 < nh {
                 let z = support
@@ -148,6 +152,15 @@ impl TransitionSpec {
             } else {
                 f64::from(*z_max)
             };
+            let mass_bottom = if h + 1 < nh {
+                support
+                    .boundary_m
+                    .as_ref()
+                    .and_then(|m| m.get(h * n_pixels + pixel))
+            } else {
+                support.m_max.get(pixel)
+            };
+            let mass_bottom = mass_bottom.map_or(f64::NAN, |&m| f64::from(m));
             let start = b.plateau.len();
             for name in plateaus {
                 b.plateau.push(at(name, h)?);
@@ -157,10 +170,11 @@ impl TransitionSpec {
                 b.bottom.push(bottom);
                 b.upper.push(at(&ramps[0], h)?);
                 b.lower.push(at(&ramps[1], h)?);
+                b.density.push((mass_bottom - mass_top) / (bottom - top));
             } else {
                 b.plateau.truncate(start);
             }
-            top = bottom;
+            (top, mass_top) = (bottom, mass_bottom);
         }
         if b.top.is_empty() {
             return Ok(None);
@@ -178,6 +192,6 @@ impl TransitionSpec {
         fit.validate().map_err(|e| {
             ZarrError::InvalidMetadata(format!("pixel {pixel} holds no valid profile: {e:?}"))
         })?;
-        Ok(Some(fit))
+        Ok(Some((fit, &b.density)))
     }
 }
