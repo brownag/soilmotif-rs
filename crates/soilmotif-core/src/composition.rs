@@ -92,7 +92,8 @@ pub fn close_row(
     for (i, (o, &v)) in out.iter_mut().zip(row).enumerate() {
         *o = match replacement {
             Some(r) if v == 0.0 => r[i],
-            _ => v * factor,
+            // A part that holds the whole sum can round to just above the total.
+            _ => (v * factor).min(total),
         };
     }
     Ok(status)
@@ -136,9 +137,10 @@ pub fn reporting_step(values: &[f64]) -> Option<f64> {
         values
             .iter()
             .filter(|v| v.is_finite())
-            // Wide enough for values that were stored as f32.
             .all(|&v| {
-                libm::fabs(v - libm::round(v * scale) / scale) <= 1e-6 * libm::fabs(v).max(1.0)
+                let step = libm::round(v * scale) / scale;
+                // The second test is for values that were stored as f32.
+                libm::fabs(v - step) <= 1e-9 * libm::fabs(v).max(1.0) || v == f64::from(step as f32)
             })
             .then_some(1.0 / scale)
     })

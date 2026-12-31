@@ -395,8 +395,12 @@ impl Curve<'_> {
 /// `top.len() * parts` values, `upper` and `lower` for `top.len()`. Buffers hold
 /// no usable result after an error.
 ///
-/// Averages match to rounding on [`Scale::Original`] and to 1e-11 of the range
-/// between the limits on [`Scale::LogRatio`].
+/// Rows of a composition whose sum is within 1e-6 of the total are rescaled to it.
+///
+/// Averages match to rounding on [`Scale::Original`]. On [`Scale::LogRatio`] they
+/// match to 1e-11 of the range between the limits as [`interval_mean`] computes
+/// them, with 12 points per ramp; the error of that rule grows with the jump in
+/// log ratio (about 3e-8 of the range for a jump of 6, and 4e-5 for 12).
 #[allow(clippy::too_many_arguments)]
 pub fn fit(
     top: &[f64],
@@ -433,24 +437,37 @@ pub fn fit(
         return Err(TransitionError::InvalidWidth);
     }
     let (low, high) = domain.limits();
-    for (horizon, row) in means.chunks_exact(parts).enumerate() {
+    // Sums can be off by rounding, for example in parts that were stored as f32.
+    let slack = match domain {
+        Domain::Composition { total } => 1e-6 * total,
+        Domain::Bounded { .. } => 0.0,
+    };
+    let mut closed = [0.0; MAX_H * MAX_PARTS];
+    let closed = &mut closed[..n * parts];
+    closed.copy_from_slice(means);
+    for (horizon, row) in closed.chunks_exact_mut(parts).enumerate() {
         for (part, &m) in row.iter().enumerate() {
             if !m.is_finite() {
                 return Err(TransitionError::NonFiniteInput { horizon });
             }
-            if m < low || m > high {
+            if m < low || m > high + slack {
                 return Err(TransitionError::OutsideLimits { horizon, part });
             }
-            if scale == Scale::LogRatio && (m == low || m == high) {
+            if scale == Scale::LogRatio && (m == low || m >= high) {
                 return Err(TransitionError::AtLimit { horizon, part });
             }
         }
         if let Domain::Composition { total } = domain {
-            if fabs(row.iter().sum::<f64>() - total) > 1e-6 * total {
+            let sum: f64 = row.iter().sum();
+            if fabs(sum - total) > slack {
                 return Err(TransitionError::NotClosed { horizon });
+            }
+            for m in row {
+                *m = (*m * (total / sum)).min(total);
             }
         }
     }
+    let means = &*closed;
 
     let (p, upper, lower) = (&mut plateau[..n * parts], &mut upper[..n], &mut lower[..n]);
     upper.fill(0.0);
@@ -767,8 +784,9 @@ pub fn interval_mean(
 /// How far the curve goes past the profile's own averages, in each horizon.
 ///
 /// `out[k]` is the largest distance over all parts between the curve in horizon
-/// `k` and the range of `means` over the profile, 0 if it stays inside. Use it
-/// to compare transition widths and scales on your data.
+/// `k` and the range of `means` over the profile, 0 if it stays inside. Ramps are
+/// sampled at 16 points, so a narrow extreme can be slightly larger. Use it to
+/// compare transition widths and scales on your data.
 pub fn overshoot(
     fit: &TransitionRef<'_>,
     means: &[f64],

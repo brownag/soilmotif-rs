@@ -247,6 +247,19 @@ fn composition_input_rules() {
     assert!((row.iter().sum::<f64>() - 100.0).abs() < 1e-12);
     assert!((row[0] / row[1] - 9.0).abs() < 1e-12);
 
+    // Rescaling never goes past the total, for any accepted sum.
+    for total in [1.0, 100.0, 1000.0] {
+        for i in 9800..=10200 {
+            let mut out = [0.0; 3];
+            let row = [f64::from(i) * total / 10000.0, 0.0, 0.0];
+            close_row(&row, total, 0.02 * total, None, &mut out).unwrap();
+            assert!(
+                (out[0] - total).abs() < 1e-12 * total && out[0] <= total,
+                "{row:?}"
+            );
+        }
+    }
+
     let bounded = |v, r| check_bounded(v, 0.0, 14.0, r);
     assert_eq!(bounded(0.0, Some(0.05)), (RowStatus::Usable, 0.05));
     assert_eq!(bounded(14.0, Some(0.5)), (RowStatus::Usable, 13.5));
@@ -258,7 +271,38 @@ fn composition_input_rules() {
     assert_eq!(reporting_step(&[1.0, f64::from(33.4_f32)]), Some(0.1));
     assert_eq!(reporting_step(&[0.01, 80.0]), Some(0.01));
     assert_eq!(reporting_step(&[1.0 / 3.0]), None);
+    assert_eq!(reporting_step(&[500_000.25]), Some(0.01));
+    assert_eq!(reporting_step(&[f64::from(99.99_f32)]), Some(0.01));
+    assert_eq!(reporting_step(&[1234.0001]), Some(0.0001));
     assert_eq!(reporting_step(&[f64::NAN]), None);
+}
+
+/// Sums that are off by rounding, such as parts stored as `f32`, fit on both scales.
+#[test]
+fn rows_with_rounded_sums_fit() {
+    let third = f64::from(100.0_f32 / 3.0);
+    let rows: [[f64; 3]; 3] = [
+        [33.33333, 33.33333, 33.33333],
+        [third; 3],
+        [
+            f64::from(0.7_f32) * 100.0,
+            f64::from(0.2_f32) * 100.0,
+            f64::from(0.1_f32) * 100.0,
+        ],
+    ];
+    let domain = Domain::Composition { total: 100.0 };
+    for scale in [Scale::Original, Scale::LogRatio] {
+        for row in rows {
+            let means = [[60.0, 30.0, 10.0], row].concat();
+            let f = Owned::new(&[0.0, 10.0], &[10.0, 40.0], &means, domain, scale, HALF).unwrap();
+            for (a, b) in f.mean(10.0, 40.0, None).iter().zip(row) {
+                assert!((a - b).abs() < 1e-4, "{scale:?} {a} {b}");
+            }
+            assert!((f.at(&[12.0]).iter().sum::<f64>() - 100.0).abs() < 1e-9);
+        }
+    }
+    let whole = [100.0 * (1.0 + 4.0 * f64::EPSILON), 0.0, 0.0];
+    assert!(Owned::new(&[0.0], &[10.0], &whole, domain, Scale::Original, HALF).is_ok());
 }
 
 proptest! {
