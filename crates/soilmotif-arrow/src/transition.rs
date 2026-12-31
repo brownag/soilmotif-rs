@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use arrow_array::{Array, Float64Array, RecordBatch, StringArray};
 use arrow_schema::{ArrowError, DataType, Field, Schema};
-use soilmotif_core::composition::{close_row, reporting_step, RowStatus};
+use soilmotif_core::composition::{check_bounded, close_row, reporting_step, RowStatus};
 use soilmotif_core::transition::{
     evaluate, fit, interval_mean, overshoot, Domain, Scale, TransitionError, TransitionRef, Widths,
 };
@@ -282,34 +282,19 @@ pub fn fit_transitions(
             Domain::Composition { total } => {
                 let r = replacement.as_deref();
                 match close_row(&row_in, total, options.tolerance, r, &mut row_out) {
-                    Ok(RowStatus::Usable) => "usable",
-                    Ok(RowStatus::Missing) => "missing",
-                    Ok(RowStatus::Negative) => "negative",
-                    Ok(RowStatus::SumOutOfRange) => "sum_out_of_range",
+                    Ok(state) => state,
                     Err(e) => return setting(format!("composition settings: {e:?}")),
                 }
             }
             Domain::Bounded { low, high } => {
-                let v = row_in[0];
-                let delta = replacement.as_ref().map_or(0.0, |r| r[0]);
-                row_out[0] = if v == low {
-                    low + delta
-                } else if v == high {
-                    high - delta
-                } else {
-                    v
-                };
-                if !v.is_finite() {
-                    "missing"
-                } else if v < low || v > high {
-                    "outside_limits"
-                } else {
-                    "usable"
-                }
+                let r = replacement.as_ref().map(|r| r[0]);
+                let (state, value) = check_bounded(row_in[0], low, high, r);
+                row_out[0] = value;
+                state
             }
         };
-        status.push(state);
-        if state == "usable" {
+        status.push(state.name());
+        if state == RowStatus::Usable {
             rows.push(row);
             means.extend_from_slice(&row_out);
             profiles.last_mut().expect("a profile is open").end = rows.len();

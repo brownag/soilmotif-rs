@@ -1,4 +1,4 @@
-//! Input rules for compositions of any number of parts.
+//! Input rules for compositions of any number of parts, and for bounded values.
 //!
 //! A row is the parts of one horizon, for example sand, silt and clay in
 //! percent. [`close_row`] rejects rows that cannot be used, and rescales the
@@ -14,6 +14,20 @@ pub enum RowStatus {
     Negative,
     /// The sum differs from the total by more than the tolerance.
     SumOutOfRange,
+    /// A bounded value is outside its limits.
+    OutsideLimits,
+}
+
+impl RowStatus {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Usable => "usable",
+            Self::Missing => "missing",
+            Self::Negative => "negative",
+            Self::SumOutOfRange => "sum_out_of_range",
+            Self::OutsideLimits => "outside_limits",
+        }
+    }
 }
 
 /// Invalid composition call.
@@ -82,6 +96,30 @@ pub fn close_row(
         };
     }
     Ok(status)
+}
+
+/// Check one value of a property between `low` and `high`.
+///
+/// `replacement` moves a value on a limit inward by that much. Values that are
+/// not [`RowStatus::Usable`] come back as NaN.
+pub fn check_bounded(
+    value: f64,
+    low: f64,
+    high: f64,
+    replacement: Option<f64>,
+) -> (RowStatus, f64) {
+    let inward = replacement.unwrap_or(0.0);
+    if !value.is_finite() {
+        (RowStatus::Missing, f64::NAN)
+    } else if value < low || value > high {
+        (RowStatus::OutsideLimits, f64::NAN)
+    } else if value == low {
+        (RowStatus::Usable, low + inward)
+    } else if value == high {
+        (RowStatus::Usable, high - inward)
+    } else {
+        (RowStatus::Usable, value)
+    }
 }
 
 /// Finest decimal step (1, 0.1, 0.01, 0.001 or 0.0001) that the finite values

@@ -2,7 +2,7 @@ mod support;
 
 use proptest::prelude::*;
 use serde_json::{json, Value};
-use soilmotif_core::composition::{close_row, reporting_step, RowStatus};
+use soilmotif_core::composition::{check_bounded, close_row, reporting_step, RowStatus};
 use soilmotif_core::transition::{
     evaluate, fit, interval_mean, overshoot, Domain, Scale, TransitionError, TransitionRef, Widths,
 };
@@ -246,6 +246,13 @@ fn composition_input_rules() {
     assert_eq!(row[2], 0.05);
     assert!((row.iter().sum::<f64>() - 100.0).abs() < 1e-12);
     assert!((row[0] / row[1] - 9.0).abs() < 1e-12);
+
+    let bounded = |v, r| check_bounded(v, 0.0, 14.0, r);
+    assert_eq!(bounded(0.0, Some(0.05)), (RowStatus::Usable, 0.05));
+    assert_eq!(bounded(14.0, Some(0.5)), (RowStatus::Usable, 13.5));
+    assert_eq!(bounded(0.0, None), (RowStatus::Usable, 0.0));
+    assert_eq!(bounded(14.1, None).0, RowStatus::OutsideLimits);
+    assert_eq!(bounded(f64::NAN, None).0, RowStatus::Missing);
 
     assert_eq!(reporting_step(&[1.0, f64::NAN, 25.0]), Some(1.0));
     assert_eq!(reporting_step(&[1.0, f64::from(33.4_f32)]), Some(0.1));
