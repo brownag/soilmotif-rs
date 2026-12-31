@@ -18,8 +18,9 @@ use crate::quantize::{
     encode_f32_bytes, stored_value, validate_codec, zarrs_data_type, zarrs_fill_value,
     zarrs_sharding_codec, DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
 };
+use crate::reader::{PropertyTile, SupportTile};
 use crate::schema::{CodecSpec, EncodingKind, PropertyEntry, SoilmotifMetadata};
-use crate::transition::{DomainSpec, ScaleKind, TransitionSpec};
+use crate::transition::{TransitionPixel, TransitionSpec};
 
 /// Default inner subchunk shape `(horizon, y, x)` for `soilmotif.v1` 3D arrays.
 pub const DEFAULT_SUBCHUNK_SHAPE: [u64; 3] = [1, 64, 64];
@@ -253,6 +254,26 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
         }
     }
 
+    let mut codecs = BTreeMap::new();
+    for (name, entry) in &declared_arrays {
+        let codec = match entry {
+            PropertyEntry::Scalar(_) => config.codec_for_array(name, false),
+            PropertyEntry::TextureIlr(_) => config.codec_for_array(name, true),
+            PropertyEntry::Transition(_) => match config.array_codecs.get(name) {
+                Some(&codec) => codec,
+                None => CodecSpec::Float32,
+            },
+        };
+        validate_codec(codec)?;
+        codecs.insert(name.clone(), codec);
+    }
+    for (name, entry) in &data.metadata.properties {
+        if let PropertyEntry::Transition(spec) = entry {
+            check_transition(name, spec, data, &codecs)?;
+        }
+    }
+
+    // Nothing is written before this point, so refused values leave a store as it was.
     let (subchunk_3d, shard_3d) = config.resolve_shapes(nh)?;
     let subchunk_2d = to_chunk_shape(&[subchunk_3d[1], subchunk_3d[2]])?;
     let shard_2d = vec![shard_3d[1], shard_3d[2]];
@@ -338,20 +359,9 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
     }
 
     // 3D parameter arrays: (horizon, y, x)
-    for (name, entry) in declared_arrays {
+    for name in declared_arrays.into_keys() {
         let values = data.arrays[&name];
-        let codec = match entry {
-            PropertyEntry::Scalar(_) => config.codec_for_array(&name, false),
-            PropertyEntry::TextureIlr(_) => config.codec_for_array(&name, true),
-            PropertyEntry::Transition(_) => match config.array_codecs.get(&name) {
-                Some(&codec) => codec,
-                None => CodecSpec::Float32,
-            },
-        };
-        validate_codec(codec)?;
-        if let PropertyEntry::Transition(spec) = entry {
-            check_transition_values(spec, &name, values, codec, data)?;
-        }
+        let codec = codecs[&name];
         let arr = write_sharded_f32_array(
             storage.clone(),
             &name,
@@ -392,40 +402,69 @@ fn to_chunk_shape(dims: &[u64]) -> Result<ChunkShape, ZarrError> {
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// Refuse values of a transition array that `codec` would store as something the
-/// reader takes for other data: a missing horizon as a number, or a log-ratio
-/// plateau as one of its limits.
-fn check_transition_values(
+/// Check the profiles as a reader will get them back from `codecs`.
+///
+/// A codec can store a missing horizon as a number, cut a value off at the end of
+/// its range, or move one to where [`TransitionSpec::pixel`] refuses the profile.
+fn check_transition(
+    property: &str,
     spec: &TransitionSpec,
-    name: &str,
-    values: &[f32],
-    codec: CodecSpec,
     data: &SoilmotifGridData<'_>,
+    codecs: &BTreeMap<String, CodecSpec>,
 ) -> Result<(), ZarrError> {
-    let is_plateau = spec.arrays[..spec.parts.len()].iter().any(|a| a == name);
-    let (low, high) = match spec.domain {
-        DomainSpec::Bounded { low, high } => (low, high),
-        // Another part can be too small to change the sum in `f32`.
-        DomainSpec::Composition { total } => (0.0, total.next_up()),
-    };
-    let n_pixels = data.z_max.len();
+    let (ny, nx) = (data.y.len(), data.x.len());
     let edge = |cell: usize| {
         let inner = data.boundary_z.and_then(|z| z.get(cell));
-        *inner.unwrap_or(&data.z_max[cell % n_pixels])
+        *inner.unwrap_or(&data.z_max[cell % (ny * nx)])
     };
-    for (cell, &v) in values.iter().enumerate() {
-        let stored = stored_value(v, codec);
-        if v.is_nan() && !stored.is_nan() {
-            return Err(ZarrError::InvalidMetadata(format!(
-                "array '{name}' has missing horizons (NaN), which its codec cannot store"
-            )));
+    let mut arrays = BTreeMap::new();
+    for name in &spec.arrays {
+        let codec = codecs[name];
+        let mut stored = Vec::with_capacity(data.arrays[name].len());
+        for (cell, &v) in data.arrays[name].iter().enumerate() {
+            let back = stored_value(v, codec);
+            if let CodecSpec::FixedScaleOffsetI16 { scale, .. } = codec {
+                // No reader uses the values of padding, which has no thickness.
+                let used = edge(cell) > cell.checked_sub(ny * nx).map_or(0.0, edge);
+                // Rounding moves a value by half a step. NaN fails this test too.
+                if used && !(f64::from((back - v).abs()) <= 1.0 / scale.abs()) {
+                    return Err(ZarrError::InvalidMetadata(format!(
+                        "array '{name}': its codec would store {v} as {back}"
+                    )));
+                }
+            }
+            stored.push(back);
         }
-        let top = cell.checked_sub(n_pixels).map_or(0.0, edge);
-        let on_limit = f64::from(stored) <= low || f64::from(stored) >= high;
-        if is_plateau && spec.scale == ScaleKind::LogRatio && on_limit && edge(cell) > top {
-            return Err(ZarrError::InvalidMetadata(format!(
-                "array '{name}': plateau {v} is stored as {stored}, on a limit, which a log-ratio profile cannot use"
-            )));
+        arrays.insert(name.clone(), stored);
+    }
+    let support = SupportTile {
+        ny,
+        nx,
+        z_max: data.z_max.to_vec(),
+        m_max: data.m_max.to_vec(),
+        boundary_m: data.boundary_m.map(<[f32]>::to_vec),
+        boundary_z: data.boundary_z.map(<[f32]>::to_vec),
+    };
+    let tile = PropertyTile {
+        n_horizons: data.metadata.max_horizons,
+        ny,
+        nx,
+        arrays,
+    };
+    let mut buffer = TransitionPixel::default();
+    for pixel in 0..ny * nx {
+        let refuse = |why: String| {
+            ZarrError::InvalidMetadata(format!(
+                "property '{property}' as its codecs store it: {why}"
+            ))
+        };
+        let profile = spec.pixel(&support, &tile, pixel, &mut buffer);
+        if let Some((_, density)) = profile.map_err(|e| refuse(e.to_string()))? {
+            if density.iter().any(|&d| d < 0.0 || d.is_infinite()) {
+                return Err(refuse(format!(
+                    "mass at pixel {pixel} decreases with depth or is infinite"
+                )));
+            }
         }
     }
     Ok(())

@@ -112,6 +112,9 @@ impl TransitionSpec {
     /// Horizons without thickness or with a NaN plateau are left out. The second
     /// value is the mass per cm of each horizon, from `boundary_m` and `m_max`,
     /// for mass-weighted means. It is NaN where the store has no mass.
+    ///
+    /// Depths come from `f32`: a profile to 152.4 cm ends at 152.39999. Round query
+    /// depths to `f32` too, or an interval to the bottom is not fully covered.
     pub fn pixel<'b>(
         &self,
         support: &SupportTile,
