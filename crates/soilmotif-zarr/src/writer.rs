@@ -337,12 +337,12 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
     }
 
     // 3D parameter arrays: (horizon, y, x)
-    for (name, role) in declared_arrays {
+    for (name, entry) in declared_arrays {
         let values = data.arrays[&name];
-        let codec = match role {
-            ArrayRole::Scalar => config.codec_for_array(&name, false),
-            ArrayRole::Ilr => config.codec_for_array(&name, true),
-            ArrayRole::Transition => match config.array_codecs.get(&name) {
+        let codec = match entry {
+            PropertyEntry::Scalar(_) => config.codec_for_array(&name, false),
+            PropertyEntry::TextureIlr(_) => config.codec_for_array(&name, true),
+            PropertyEntry::Transition(_) => match config.array_codecs.get(&name) {
                 Some(&codec) => codec,
                 None => CodecSpec::Float32,
             },
@@ -388,26 +388,13 @@ fn to_chunk_shape(dims: &[u64]) -> Result<ChunkShape, ZarrError> {
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// Which default codec a parameter array gets.
-#[derive(Clone, Copy)]
-enum ArrayRole {
-    Scalar,
-    Ilr,
-    Transition,
-}
-
 fn collect_declared_arrays(
     metadata: &SoilmotifMetadata,
-) -> Result<BTreeMap<String, ArrayRole>, ZarrError> {
+) -> Result<BTreeMap<String, &PropertyEntry>, ZarrError> {
     let mut out = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for (prop_name, entry) in &metadata.properties {
         let arrays = entry.arrays();
-        let role = match entry {
-            PropertyEntry::Scalar(_) => ArrayRole::Scalar,
-            PropertyEntry::TextureIlr(_) => ArrayRole::Ilr,
-            PropertyEntry::Transition(_) => ArrayRole::Transition,
-        };
         if arrays.is_empty() {
             return Err(ZarrError::InvalidMetadata(format!(
                 "property '{prop_name}' declares zero arrays"
@@ -419,7 +406,7 @@ fn collect_declared_arrays(
                     "duplicate parameter array '{name}' across properties"
                 )));
             }
-            out.insert(name.clone(), role);
+            out.insert(name.clone(), entry);
         }
     }
     Ok(out)

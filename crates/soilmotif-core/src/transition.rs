@@ -281,17 +281,8 @@ fn solve(top: &[f64], bottom: &[f64], upper: &[f64], lower: &[f64], parts: usize
     }
 }
 
-/// Profile with plateaus on the scale of the ramps.
-struct Curve<'a> {
-    top: &'a [f64],
-    bottom: &'a [f64],
-    p: &'a [f64],
-    upper: &'a [f64],
-    lower: &'a [f64],
-    parts: usize,
-    domain: Domain,
-    scale: Scale,
-}
+/// A [`TransitionRef`] with plateaus on the scale of the ramps.
+type Curve<'a> = TransitionRef<'a>;
 
 impl Curve<'_> {
     /// Values where horizon `k` meets the next one.
@@ -299,7 +290,7 @@ impl Curve<'_> {
         let (a, b) = join_weights(self.top, self.bottom, self.upper, self.lower, k);
         let mut v = [0.0; MAX_PARTS];
         for (j, v) in v[..self.parts].iter_mut().enumerate() {
-            *v = a * self.p[k * self.parts + j] + b * self.p[(k + 1) * self.parts + j];
+            *v = a * self.plateau[k * self.parts + j] + b * self.plateau[(k + 1) * self.parts + j];
         }
         v
     }
@@ -308,7 +299,7 @@ impl Curve<'_> {
     fn ramp(&self, k: usize, v: &[f64; MAX_PARTS], g: f64) -> [f64; MAX_PARTS] {
         let mut y = [0.0; MAX_PARTS];
         for (j, y) in y[..self.parts].iter_mut().enumerate() {
-            let p = self.p[k * self.parts + j];
+            let p = self.plateau[k * self.parts + j];
             *y = p + (v[j] - p) * g * g;
         }
         if self.scale == Scale::LogRatio {
@@ -359,41 +350,29 @@ impl Curve<'_> {
                 *o += weight * flat * y;
             }
         }
-        // Each ramp as (width, g at its near end, g at its far end, boundary).
-        if up > 0.0 && a < up {
+        if a < up {
             self.add_ramp(
                 k,
                 k - 1,
-                up,
                 1.0 - b.min(up) / up,
                 1.0 - a / up,
-                weight,
+                weight * up,
                 out,
             );
         }
-        if low > 0.0 && b > 1.0 - low {
+        if b > 1.0 - low {
             let from = 1.0 - (1.0 - a).min(low) / low;
-            self.add_ramp(k, k, low, from, 1.0 - (1.0 - b) / low, weight, out);
+            self.add_ramp(k, k, from, 1.0 - (1.0 - b) / low, weight * low, out);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add_ramp(
-        &self,
-        k: usize,
-        boundary: usize,
-        width: f64,
-        g0: f64,
-        g1: f64,
-        weight: f64,
-        out: &mut [f64],
-    ) {
+    fn add_ramp(&self, k: usize, boundary: usize, g0: f64, g1: f64, weight: f64, out: &mut [f64]) {
         let v = self.join(boundary);
         if self.scale == Scale::Original {
             for (j, o) in out.iter_mut().enumerate() {
-                let p = self.p[k * self.parts + j];
+                let p = self.plateau[k * self.parts + j];
                 let area = p * (g1 - g0) + (v[j] - p) * (g1 * g1 * g1 - g0 * g0 * g0) / 3.0;
-                *o += weight * width * area;
+                *o += weight * area;
             }
             return;
         }
@@ -402,7 +381,7 @@ impl Curve<'_> {
             for g in [middle - offset * span, middle + offset * span] {
                 let y = self.ramp(k, &v, g);
                 for (o, y) in out.iter_mut().zip(y) {
-                    *o += weight * width * span * w * y;
+                    *o += weight * span * w * y;
                 }
             }
         }
@@ -578,7 +557,7 @@ fn solve_log_ratio(
         let curve = Curve {
             top,
             bottom,
-            p,
+            plateau: p,
             upper,
             lower,
             parts,
@@ -684,14 +663,8 @@ impl TransitionRef<'_> {
             }
         };
         f(&Curve {
-            top: self.top,
-            bottom: self.bottom,
-            p,
-            upper: self.upper,
-            lower: self.lower,
-            parts: self.parts,
-            domain: self.domain,
-            scale: self.scale,
+            plateau: p,
+            ..*self
         })
     }
 }
@@ -712,15 +685,12 @@ pub fn evaluate(
     fit.with_curve(|curve| {
         for (&z, row) in depths.iter().zip(out.chunks_exact_mut(fit.parts)) {
             // The last horizon that starts at or above `z`.
-            let Some(k) = fit.top.iter().rposition(|&t| t <= z) else {
+            // A horizon keeps its own bottom unless the next one starts there.
+            let k = fit.top.iter().rposition(|&t| t <= z);
+            let Some(k) = k.filter(|&k| z <= fit.bottom[k]) else {
                 row.fill(f64::NAN);
                 continue;
             };
-            // A horizon keeps its own bottom unless the next one starts there.
-            if z > fit.bottom[k] {
-                row.fill(f64::NAN);
-                continue;
-            }
             let u = (z - fit.top[k]) / (fit.bottom[k] - fit.top[k]);
             let (up, low) = (fit.upper[k], fit.lower[k]);
             let y = if u < up {

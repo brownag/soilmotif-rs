@@ -128,7 +128,15 @@ impl TransitionSpec {
                 .map(|&v| f64::from(v))
                 .ok_or_else(|| missing(name))
         };
-        let z_max = support.z_max.get(pixel).ok_or_else(|| missing("z_max"))?;
+        // Lower edge of horizon `h`; the last one is stored on its own.
+        let edge = |inner: &Option<Vec<f32>>, last: &[f32], h: usize| {
+            let v = if h + 1 < nh {
+                inner.as_ref()?.get(h * n_pixels + pixel)
+            } else {
+                last.get(pixel)
+            };
+            v.map(|&v| f64::from(v))
+        };
         let b = buffer;
         for v in [
             &mut b.top,
@@ -143,24 +151,9 @@ impl TransitionSpec {
         let (plateaus, ramps) = self.arrays.split_at(self.parts.len());
         let (mut top, mut mass_top) = (0.0, 0.0);
         for h in 0..nh {
-            let bottom = if h + 1 < nh {
-                let z = support
-                    .boundary_z
-                    .as_ref()
-                    .and_then(|z| z.get(h * n_pixels + pixel));
-                f64::from(*z.ok_or_else(|| missing("boundary_z"))?)
-            } else {
-                f64::from(*z_max)
-            };
-            let mass_bottom = if h + 1 < nh {
-                support
-                    .boundary_m
-                    .as_ref()
-                    .and_then(|m| m.get(h * n_pixels + pixel))
-            } else {
-                support.m_max.get(pixel)
-            };
-            let mass_bottom = mass_bottom.map_or(f64::NAN, |&m| f64::from(m));
+            let bottom = edge(&support.boundary_z, &support.z_max, h);
+            let bottom = bottom.ok_or_else(|| missing("boundary_z or z_max"))?;
+            let mass_bottom = edge(&support.boundary_m, &support.m_max, h).unwrap_or(f64::NAN);
             let start = b.plateau.len();
             for name in plateaus {
                 b.plateau.push(at(name, h)?);

@@ -19,7 +19,7 @@ use soilmotif_core::transition::{
     evaluate, fit, interval_mean, overshoot, Domain, Scale, TransitionError, TransitionRef, Widths,
 };
 
-use crate::input::{borrow_f64_column, borrow_id_column, first_null_row, require_column};
+use crate::input::{borrow_f64_column, borrow_id_column, require_column};
 use crate::ArrowAdapterError;
 
 /// What a zero part, or a bounded value on a limit, becomes before the fit.
@@ -134,10 +134,7 @@ fn nullable_f64(batch: &RecordBatch, name: &str) -> Result<Vec<f64>, TransitionB
             col.data_type()
         ));
     };
-    Ok(match first_null_row(arr) {
-        None => arr.values().to_vec(),
-        Some(_) => arr.iter().map(|v| v.unwrap_or(f64::NAN)).collect(),
-    })
+    Ok(arr.iter().map(|v| v.unwrap_or(f64::NAN)).collect())
 }
 
 fn check_options(o: &TransitionOptions) -> Result<(), TransitionBatchError> {
@@ -453,7 +450,7 @@ impl TransitionBatch {
     /// records the scale, the relative width and any replacement values.
     pub fn to_record_batch(&self) -> Result<RecordBatch, TransitionBatchError> {
         let (n, parts) = (self.batch.num_rows(), self.options.parts.len());
-        let ids = borrow_id_column(&self.batch)?;
+        let ids = require_column(&self.batch, "id")?;
         let spread = |f: &dyn Fn(usize) -> f64| {
             let mut out = vec![f64::NAN; n];
             for (i, &row) in self.rows.iter().enumerate() {
@@ -482,40 +479,30 @@ impl TransitionBatch {
             }
         };
 
-        let mut names: Vec<String> = Vec::new();
-        let mut values: Vec<Vec<f64>> = Vec::new();
-        for (j, part) in self.options.parts.iter().enumerate() {
-            names.push(format!("plateau_{part}"));
-            values.push(spread(&|i| self.plateau[i * parts + j]));
-        }
-        for (name, column) in [
-            ("upper", spread(&|i| self.upper[i])),
-            ("lower", spread(&|i| self.lower[i])),
-            ("width_below", spread(&width)),
-            ("width_below_requested", spread(&requested)),
-            ("overshoot", spread(&|i| self.overshoot[i])),
-        ] {
-            names.push(name.to_string());
-            values.push(column);
-        }
-
-        let all: Vec<usize> = (0..n).collect();
         let mut fields = vec![
-            Field::new("id", ids.data_type(), false),
+            Field::new("id", ids.data_type().clone(), false),
             Field::new("top", DataType::Float64, false),
             Field::new("bottom", DataType::Float64, false),
             Field::new("status", DataType::Utf8, false),
         ];
         let mut columns: Vec<Arc<dyn Array>> = vec![
-            ids.repeat_for_profiles(&all, std::iter::repeat_n(1, n)),
+            ids.clone(),
             require_column(&self.batch, "top")?.clone(),
             require_column(&self.batch, "bottom")?.clone(),
             Arc::new(StringArray::from(self.status.clone())),
         ];
-        for (name, column) in names.into_iter().zip(values) {
+        let mut push = |name: &str, value: &dyn Fn(usize) -> f64| {
             fields.push(Field::new(name, DataType::Float64, false));
-            columns.push(Arc::new(Float64Array::from(column)));
+            columns.push(Arc::new(Float64Array::from(spread(value))));
+        };
+        for (j, part) in self.options.parts.iter().enumerate() {
+            push(&format!("plateau_{part}"), &|i| self.plateau[i * parts + j]);
         }
+        push("upper", &|i| self.upper[i]);
+        push("lower", &|i| self.lower[i]);
+        push("width_below", &width);
+        push("width_below_requested", &requested);
+        push("overshoot", &|i| self.overshoot[i]);
         let schema = Schema::new(fields).with_metadata(self.metadata());
         Ok(RecordBatch::try_new(Arc::new(schema), columns)?)
     }
@@ -523,9 +510,7 @@ impl TransitionBatch {
     /// Values at `depths` for every profile, as `(id, depth, <part>...)`.
     /// Depths without a usable horizon give NaN.
     pub fn evaluate(&self, depths: &[f64]) -> Result<RecordBatch, TransitionBatchError> {
-        let mut values =
-            vec![f64::NAN; self.n_profiles() * depths.len() * self.options.parts.len()];
-        self.for_profiles(&mut values, depths.len(), |i, out| {
+        let values = self.for_profiles(depths.len(), |i, out| {
             evaluate(&self.profile(i), depths, out)
         })?;
         self.long_batch(&["depth"], &[depths], values)
@@ -543,9 +528,7 @@ impl TransitionBatch {
     ) -> Result<RecordBatch, TransitionBatchError> {
         let density = self.density(weighting)?;
         let (tops, bottoms): (Vec<f64>, Vec<f64>) = intervals.iter().copied().unzip();
-        let mut values =
-            vec![f64::NAN; self.n_profiles() * intervals.len() * self.options.parts.len()];
-        self.for_profiles(&mut values, intervals.len(), |i, out| {
+        let values = self.for_profiles(intervals.len(), |i, out| {
             let d = density.as_ref().map(|d| &d[self.profiles[i].clone()]);
             interval_mean(&self.profile(i), &tops, &bottoms, d, out)
         })?;
@@ -575,15 +558,12 @@ impl TransitionBatch {
 
     fn for_profiles(
         &self,
-        values: &mut [f64],
         queries: usize,
         mut f: impl FnMut(usize, &mut [f64]) -> Result<(), TransitionError>,
-    ) -> Result<(), TransitionBatchError> {
-        if queries == 0 {
-            return Ok(());
-        }
+    ) -> Result<Vec<f64>, TransitionBatchError> {
         let size = queries * self.options.parts.len();
-        for (i, out) in values.chunks_exact_mut(size).enumerate() {
+        let mut values = vec![f64::NAN; self.n_profiles() * size];
+        for (i, out) in values.chunks_exact_mut(size.max(1)).enumerate() {
             if !self.profiles[i].is_empty() {
                 f(i, out).map_err(|source| TransitionBatchError::Fit {
                     row: self.first_rows[i],
@@ -592,7 +572,7 @@ impl TransitionBatch {
                 })?;
             }
         }
-        Ok(())
+        Ok(values)
     }
 
     fn long_batch(

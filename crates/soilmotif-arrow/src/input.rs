@@ -111,7 +111,7 @@ impl CsrBatch<'_> {
     }
 }
 
-pub(crate) fn first_null_row(arr: &dyn Array) -> Option<usize> {
+fn first_null_row(arr: &dyn Array) -> Option<usize> {
     if arr.null_count() == 0 {
         return None;
     }
