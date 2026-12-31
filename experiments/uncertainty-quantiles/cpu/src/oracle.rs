@@ -154,7 +154,7 @@ pub fn draw_integral(
 }
 
 /// Linear quantile of sorted values, as in `linear_quantile` in
-/// `crates/soilmotif-r/tests/uncertainty_contract.rs`.
+/// `src/rust/tests/uncertainty_contract.rs` in the {soilmotif} R package.
 pub fn linear_quantile(sorted: &[f64], q: f64) -> f64 {
     assert!(!sorted.is_empty());
     assert!((0.0..=1.0).contains(&q));

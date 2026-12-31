@@ -19,12 +19,10 @@ For a focused Rust check, run `cargo test -p soilmotif-core --test <test-target>
 | --- | --- |
 | `Cargo.toml` | Workspace members and Rust toolchain requirements |
 | `crates/soilmotif-core/src/lib.rs` | Public Rust modules and shared types |
-| `crates/soilmotif-r/` | R adapter (savvy); wrappers sit behind the `ffi` feature, so `cargo test` runs without it |
 | `crates/soilmotif-arrow/` | Arrow adapter (Rust >= 1.89); zero-copy flat sorted tables to core CSR and `RecordBatch` / C Data Interface, with default SIMD for compatible batches |
 | `crates/soilmotif-zarr/` | Zarr v3 adapter (Rust >= 1.91); `soilmotif.v1` sharded storage, quantization budget, and consolidated metadata |
 | `crates/soilmotif-duckdb/` | Loadable DuckDB extension (Rust >= 1.91, `extension` feature; v1 C API); `make -C crates/soilmotif-duckdb debug` and `make -C crates/soilmotif-duckdb test TEST=tests/sql/load.test` |
 | `crates/soilmotif-simd/` | `no_std` fearless_simd SoA batch kernels (Rust >= 1.89); `fast_exp_simd` plus spline/stock and depth/mass kernels; `simd` and `std` are default features |
-| `scripts/sync-r-package.sh` | Copies core and `soilmotif-r` into a host package's `src/rust/` |
 | `crates/soilmotif-core/tests/` | Rust integration tests and fixture readers |
 | `reference/soilmotif_ref/` | Python numerical reference and fixture generators |
 | `reference/tests/` | Python reference tests |
@@ -37,7 +35,7 @@ For numerical changes, check the corresponding reference implementation and fixt
 
 Never add `planning/` to this repository. Commit planning changes with `git -C planning`, and keep plan, wave, goal and task numbers out of new code, documentation and commit messages here. For work organized into planning waves, use the execution plan for scope and acceptance checks, `planning/tasks/` for task records, and the matching state file for verification results.
 
-For R changes, edit only here, then in {soilmotif} run `make sync` (sync script, then `savvy-cli update . src/rust/soilmotif-r`) and `tools/vendor-rust.sh` after the last sync. Never hand-edit the copied `src/rust/`.
+R changes are made in [{soilmotif}](https://github.com/brownag/soilmotif), whose `src/rust/` holds the R binding crate. A core change reaches it through a new crates.io release. Nothing in this repository syncs to it.
 
 ## Infrastructure
 
@@ -47,4 +45,4 @@ For R changes, edit only here, then in {soilmotif} run `make sync` (sync script,
 
 ## References
 
-- [Architecture decision records](docs/decisions/README.md), notably 0007 (FFI behind a feature) and 0008 (generated host copies)
+- [Architecture decision records](docs/decisions/README.md), notably 0007 (FFI behind a feature) and 0014 (host packages depend on released crates)

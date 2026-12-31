@@ -30,7 +30,7 @@ Rules:
 - A pixel with no counted draws, or any non-finite pixel property, gives NaN x 3.
 - Quantile: `pos = q * (n - 1)`, `sorted[floor(pos)] * (1 - frac) + sorted[ceil(pos)] * frac`,
   `n` = counted draws. Same as `linear_quantile` in
-  `crates/soilmotif-r/tests/uncertainty_contract.rs`. Because of rounding, `p50` and `p90` can
+  `src/rust/tests/uncertainty_contract.rs` in the {soilmotif} R package. Because of rounding, `p50` and `p90` can
   differ by one ulp in either direction when the draws are equal; the formula is unchanged.
 
 ## Cases

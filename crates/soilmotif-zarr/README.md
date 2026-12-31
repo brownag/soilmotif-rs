@@ -2,7 +2,7 @@
 
 Zarr v3 storage adapter for [`soilmotif-core`](../soilmotif-core), implementing the `soilmotif.v1` convention on `zarrs` (`0.23.x`).
 
-> **MSRV:** `crates/soilmotif-zarr` requires Rust **1.91 or later** (`rust-version = "1.91"`), driven by `zarrs 0.23`. It is excluded from the workspace's `+1.81.0` and `+1.88.0` checks and tested under the default `stable` toolchain (see [AGENTS.md](../../AGENTS.md)). `soilmotif-r` never depends on `soilmotif-zarr`.
+> **MSRV:** `crates/soilmotif-zarr` requires Rust **1.91 or later** (`rust-version = "1.91"`), driven by `zarrs 0.23`. It is excluded from the workspace's `+1.81.0` and `+1.88.0` checks and tested under the default `stable` toolchain (see [AGENTS.md](../../AGENTS.md)).
 
 ## `soilmotif.v1` Group and Array Layout
 

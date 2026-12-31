@@ -202,7 +202,7 @@ fn arrow_parity_matches_core_and_golden_all_cases() {
 
     // 2. Parity against mpspline_parity.json (all jacobs2000 and toy cases).
     // Core casts inputs/coefficients through f32 (ADR 0002), so CSR parity uses 1e-6 + 1e-4 * |ref|
-    // as established in `crates/soilmotif-r/tests/mpspline.rs`.
+    // as established in the {soilmotif} R package, `src/rust/tests/mpspline.rs`.
     let mut stats = [(0.0f64, 0.0f64, f64::MIN); 2];
     for (p, case) in cases.iter().enumerate() {
         let name = case["name"].as_str().unwrap();

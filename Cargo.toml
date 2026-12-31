@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/soilmotif-core", "crates/soilmotif-r", "crates/soilmotif-arrow", "crates/soilmotif-zarr", "crates/soilmotif-py", "crates/soilmotif-duckdb", "crates/soilmotif-simd"]
+members = ["crates/soilmotif-core", "crates/soilmotif-arrow", "crates/soilmotif-zarr", "crates/soilmotif-py", "crates/soilmotif-duckdb", "crates/soilmotif-simd"]
 resolver = "2"
 
 [workspace.package]

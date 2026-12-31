@@ -11,11 +11,11 @@
 
 ## Use from Rust
 
-Add `soilmotif-core` as a path dependency in your project's `Cargo.toml`, adjusting the path relative to your manifest:
+Add `soilmotif-core` from crates.io to your project's `Cargo.toml`:
 
 ```toml
 [dependencies]
-soilmotif-core = { path = "../soilmotif-rs/crates/soilmotif-core" }
+soilmotif-core = "0.1"
 ```
 
 For example, convert a sand, silt, and clay composition to ILR coordinates and back:
@@ -32,7 +32,7 @@ fn main() {
 }
 ```
 
-The library provides scalar numerical routines (Rust 1.81 or later). The R adapter `crates/soilmotif-r` (savvy) backs the {soilmotif} package. The Arrow adapter `crates/soilmotif-arrow` and Python adapter `crates/soilmotif-py` require Rust 1.89 or later. Arrow adapts flat sorted Arrow horizon tables to core CSR spline and stock kernels and returns `RecordBatch` results with Arrow C Data Interface import and export. Arrow uses SIMD for compatible evaluation and stock batches by default; disable Arrow's default features for a scalar build. The Zarr v3 adapter [`crates/soilmotif-zarr`](crates/soilmotif-zarr/README.md) (Rust 1.91 or later) reads and writes sharded `soilmotif.v1` stores with a measured quantization precision budget and root `consolidated_metadata`. The DuckDB extension is in [`crates/soilmotif-duckdb`](crates/soilmotif-duckdb/README.md) (Rust 1.91 or later).
+The library provides scalar numerical routines (Rust 1.81 or later). The R package [{soilmotif}](https://github.com/brownag/soilmotif) has its own binding crate and uses the published core crates; a core change reaches it through a new crates.io release. The Arrow adapter `crates/soilmotif-arrow` and Python adapter `crates/soilmotif-py` require Rust 1.89 or later. Arrow adapts flat sorted Arrow horizon tables to core CSR spline and stock kernels and returns `RecordBatch` results with Arrow C Data Interface import and export. Arrow uses SIMD for compatible evaluation and stock batches by default; disable Arrow's default features for a scalar build. The Zarr v3 adapter [`crates/soilmotif-zarr`](crates/soilmotif-zarr/README.md) (Rust 1.91 or later) reads and writes sharded `soilmotif.v1` stores with a measured quantization precision budget and root `consolidated_metadata`. The DuckDB extension is in [`crates/soilmotif-duckdb`](crates/soilmotif-duckdb/README.md) (Rust 1.91 or later).
 
 For build, test, and repository navigation instructions, see [AGENTS.md](AGENTS.md).
 
