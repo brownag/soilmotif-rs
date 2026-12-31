@@ -140,7 +140,8 @@ pub fn reporting_step(values: &[f64]) -> Option<f64> {
             .all(|&v| {
                 let step = libm::round(v * scale) / scale;
                 // The second test is for values that were stored as f32.
-                libm::fabs(v - step) <= 1e-9 * libm::fabs(v).max(1.0) || v == f64::from(step as f32)
+                libm::fabs(v - step) <= 1e-12 * libm::fabs(v).max(1.0)
+                    || v == f64::from(step as f32)
             })
             .then_some(1.0 / scale)
     })

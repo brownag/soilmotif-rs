@@ -453,7 +453,11 @@ pub fn fit(
             if m < low || m > high + slack {
                 return Err(TransitionError::OutsideLimits { horizon, part });
             }
-            if scale == Scale::LogRatio && (m == low || m >= high) {
+        }
+        if scale == Scale::LogRatio {
+            // Zeros first: they are why another part of the row holds the total.
+            let zero = row.iter().position(|&m| m == low);
+            if let Some(part) = zero.or_else(|| row.iter().position(|&m| m >= high)) {
                 return Err(TransitionError::AtLimit { horizon, part });
             }
         }

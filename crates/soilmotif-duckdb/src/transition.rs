@@ -675,7 +675,7 @@ mod tests {
     fn errors_count_horizons_from_one() {
         let zero: &[&[Option<f64>]] = &[&[Some(60.0), Some(100.0)], &[Some(40.0), Some(0.0)]];
         let text = |r: Result<Fitted, String>| r.map(|_| ()).unwrap_err();
-        assert!(text(run(zero, "log_ratio", &[])).starts_with("horizon 2, part 1"));
+        assert!(text(run(zero, "log_ratio", &[])).starts_with("horizon 2, part 2"));
         assert!(run(zero, "log_ratio", &[0.5]).is_ok());
         assert!(text(run(zero, "ilr", &[])).contains("unknown scale 'ilr'"));
         assert!(text(run(zero, "original", &[60.0])).contains("replacement"));

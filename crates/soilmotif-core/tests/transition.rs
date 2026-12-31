@@ -274,6 +274,8 @@ fn composition_input_rules() {
     assert_eq!(reporting_step(&[500_000.25]), Some(0.01));
     assert_eq!(reporting_step(&[f64::from(99.99_f32)]), Some(0.01));
     assert_eq!(reporting_step(&[1234.0001]), Some(0.0001));
+    assert_eq!(reporting_step(&[500_000.0001]), Some(0.0001));
+    assert_eq!(reporting_step(&[100.0 - 33.4]), Some(0.1));
     assert_eq!(reporting_step(&[f64::NAN]), None);
 }
 
