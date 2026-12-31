@@ -429,7 +429,8 @@ impl TransitionBatch {
             ("soilmotif.scale".to_string(), scale.to_string()),
             ("soilmotif.width".to_string(), o.relative_width.to_string()),
         ]);
-        if self.requested_below.is_none() {
+        let requested = self.requested_below.iter().flatten();
+        if requested.clone().all(|w| w.is_nan()) {
             out.insert("soilmotif.width_source".to_string(), "assumed".to_string());
         }
         if let Some(r) = &self.replacement {
@@ -451,7 +452,7 @@ impl TransitionBatch {
     /// `width_below_requested` (cm) to find narrowed transitions. `overshoot` is
     /// described in [`soilmotif_core::transition::overshoot`]. Schema metadata
     /// records the scale, the relative width and any replacement values. Its
-    /// `soilmotif.width_source` is `assumed` if the table has no `width_below`.
+    /// `soilmotif.width_source` is `assumed` if the table gives no `width_below`.
     pub fn to_record_batch(&self) -> Result<RecordBatch, TransitionBatchError> {
         let (n, parts) = (self.batch.num_rows(), self.options.parts.len());
         let ids = require_column(&self.batch, "id")?;

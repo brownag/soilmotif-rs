@@ -173,10 +173,14 @@ fn widths_without_a_column_are_marked_as_assumed() {
     let keep: Vec<usize> = (0..batch.num_columns())
         .filter(|&i| batch.schema().field(i).name() != "width_below")
         .collect();
-    assert_eq!(
-        source(&batch.project(&keep).unwrap()).as_deref(),
-        Some("assumed")
-    );
+    let without = batch.project(&keep).unwrap();
+    assert_eq!(source(&without).as_deref(), Some("assumed"));
+    // A column without a value gives no width either.
+    let mut columns = batch.columns().to_vec();
+    let i = batch.schema().index_of("width_below").unwrap();
+    columns[i] = f64s(vec![None; batch.num_rows()]);
+    let nulls = RecordBatch::try_new(batch.schema(), columns).unwrap();
+    assert_eq!(source(&nulls).as_deref(), Some("assumed"));
 }
 
 #[test]
@@ -185,4 +189,22 @@ fn a_zero_stops_a_log_ratio_fit_with_the_row_and_a_suggestion() {
     let text = e.to_string();
     assert!(text.starts_with("row 3: 'clay' is 0"), "{text}");
     assert!(text.contains("0.05"), "{text}");
+}
+
+#[test]
+fn the_zero_is_named_not_the_part_that_holds_the_total() {
+    let batch = RecordBatch::try_from_iter([
+        (
+            "id",
+            Arc::new(StringArray::from(vec!["a"])) as Arc<dyn Array>,
+        ),
+        ("top", Arc::new(Float64Array::from(vec![0.0]))),
+        ("bottom", Arc::new(Float64Array::from(vec![10.0]))),
+        ("sand", Arc::new(Float64Array::from(vec![98.7]))),
+        ("silt", Arc::new(Float64Array::from(vec![0.0]))),
+        ("clay", Arc::new(Float64Array::from(vec![0.0]))),
+    ])
+    .unwrap();
+    let e = fit_transitions(&batch, &options(Scale::LogRatio, Replacement::None)).unwrap_err();
+    assert!(e.to_string().starts_with("row 0: 'silt' is 0"), "{e}");
 }
