@@ -34,9 +34,41 @@ Units: stock Mg C/ha, fine-earth mass g/cm2, depth cm. Invalid input raises `soi
 | `sm_integrate_mass_stock(spline, a DOUBLE, b DOUBLE, space VARCHAR)` | DOUBLE stock (Mg C/ha); `space` is `'depth_cm'` or `'mass_g_cm2'` |
 | `sm_ilr_forward(x0, x1, x2 DOUBLE)` | `STRUCT(z1, z2)` (sand, silt, clay) |
 | `sm_ilr_inverse(z1, z2 DOUBLE)` | `STRUCT(x0, x1, x2)` |
+| `sm_fit_transition(tops, bottoms LIST<DOUBLE>, parts LIST<LIST<DOUBLE>> [, scale VARCHAR, width DOUBLE [, width_below, replacement LIST<DOUBLE>, low, high DOUBLE]])` | `STRUCT(top, bottom, plateau, upper, lower, overshoot, status, low, high, scale)`; see [transition profiles](#transition-profiles) |
+| `sm_transition_at(fit, depth DOUBLE)` | `LIST<DOUBLE>`, one value per part |
+| `sm_transition_mean(fit, top, bottom DOUBLE [, density LIST<DOUBLE>])` | `LIST<DOUBLE>`, one mean per part |
+| `sm_reporting_step(values LIST<DOUBLE>)` | DOUBLE, the finest decimal step in the values |
 | `read_soilmotif_zarr(path, mode := 'esm', property := 'soc', m_a := 0.0, m_b, y_min, y_max, x_min, x_max, decode_policy := 'serial')` | table `(y, x, soc_stock_mg_ha, fine_earth_mass_g_cm2, equiv_depth_cm)`, all DOUBLE |
+| `read_soilmotif_transition(path, property, z, y_min, y_max, x_min, x_max)`, or `z_a := 0.0, z_b, weighting := 'depth'` instead of `z` | table `(y, x, <one column per part>)`, all DOUBLE |
 
-`read_soilmotif_zarr` reads a local directory or an `http(s)://` store. `mode := 'depth'` takes `z_a`/`z_b` (cm) instead of `m_a`/`m_b`. The bbox is required and inclusive on pixel centres; only intersecting tiles are fetched. The store must hold `z_max`, `m_max`, the property arrays, `boundary_m` (and `boundary_z` for depth output); only `piecewise_quad_mass_space` is supported. Row order is unspecified.
+`read_soilmotif_zarr` reads a local directory or an `http(s)://` store. `mode := 'depth'` takes `z_a`/`z_b` (cm) instead of `m_a`/`m_b`. The bbox is required and inclusive on pixel centres; only intersecting tiles are fetched. The store must hold `z_max`, `m_max`, the property arrays, `boundary_m` (and `boundary_z` for depth output); only `piecewise_quad_mass_space` is supported here. Row order is unspecified.
+
+### Transition profiles
+
+One plateau per horizon, with a ramp across each boundary. Horizon averages are kept, and values stay inside their limits.
+
+```sql
+WITH fits AS (
+    SELECT id, sm_fit_transition(
+        list(top ORDER BY top), list(bottom ORDER BY top),
+        [list(sand ORDER BY top), list(silt ORDER BY top), list(clay ORDER BY top)]
+    ) AS fit
+    FROM horizons GROUP BY id
+)
+SELECT id, sm_transition_at(fit, 25) AS at_25_cm, sm_transition_mean(fit, 0, 30) AS mean_0_30_cm
+FROM fits;
+```
+
+- `parts`: one list per part. One part must lie between `low` and `high`. Two to 16 parts must sum to `high`, within 2 %, with `low` 0. The defaults are 0 and 100. For pH: `sm_fit_transition(tops, bottoms, [ph], 'original', 0.5, [], [], 0, 14)`.
+- `scale`: `'original'` (default) or `'log_ratio'`.
+- `width`: share of each horizon taken by its two ramps, 0 to 1. The default 0.5 is an assumption, not an observed distinctness. `width_below` gives the width in cm of the transition below each horizon instead; NULL keeps `width`.
+- `replacement`: one value, or one per part, for values on a limit. A log-ratio fit stops at a 0 without one. Half the reporting step is a common choice: `SELECT sm_reporting_step(list(clay)) / 2 FROM horizons`.
+- `status`: `usable`, `missing`, `negative`, `sum_out_of_range` or `outside_limits` for each horizon. Only usable horizons are fitted; the others hold NULL.
+- `density`: mass per cm of each horizon, for means weighted by mass. For sand, silt and clay use the mineral mass, such as `bd * (1 - rock) * (1 - om)`.
+
+A depth or interval that usable horizons do not fully cover gives NULL. An empty list means "not given".
+
+`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store. For texture that is not the mineral mass, so organic horizons weigh too much.
 
 ### Opt in to parallel local decode
 

@@ -18,13 +18,15 @@ use soilmotif_simd::{
     spline::{stock_batch, SplineSoa},
     MAX_H,
 };
+#[cfg(feature = "extension")]
+use soilmotif_zarr::SoilmotifMetadata;
 use soilmotif_zarr::{EncodingKind, PropertyEntry, PropertyTile, SoilmotifReader, SupportTile};
 use zarrs::array::ArrayShardedExt;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::ReadableStorageTraits;
 use zarrs_http::HTTPStore;
 
-type BoxErr = Box<dyn std::error::Error>;
+pub(crate) type BoxErr = Box<dyn std::error::Error>;
 
 fn err(msg: impl std::fmt::Display) -> BoxErr {
     format!("soilmotif: read_soilmotif_zarr: {msg}").into()
@@ -102,6 +104,14 @@ pub fn plan<S: ?Sized + ReadableStorageTraits + 'static>(
             return Err(err("store lacks boundary_z"));
         }
     }
+    tiles(r, p)
+}
+
+/// Tiles that intersect the bbox.
+pub(crate) fn tiles<S: ?Sized + ReadableStorageTraits + 'static>(
+    r: &SoilmotifReader<S>,
+    p: &Params,
+) -> Result<Vec<Tile>, BoxErr> {
     let shape = r
         .array("z_max")
         .and_then(|a| {
@@ -132,8 +142,8 @@ pub fn plan<S: ?Sized + ReadableStorageTraits + 'static>(
 /// A tile after support and property arrays have been read from storage.
 #[doc(hidden)]
 pub struct DecodedTile {
-    support: SupportTile,
-    property: PropertyTile,
+    pub(crate) support: SupportTile,
+    pub(crate) property: PropertyTile,
 }
 
 /// Read support and property arrays for one tile without doing per-pixel math.
@@ -477,6 +487,31 @@ impl Source {
         }
     }
 
+    /// Read one tile of a `plateau_transition` store and compute its rows.
+    #[cfg(feature = "extension")]
+    pub(crate) fn transition_rows(
+        &self,
+        q: &crate::transition_scan::Query,
+        t: &Tile,
+    ) -> Result<Vec<f64>, BoxErr> {
+        match self {
+            Self::Fs(r) => crate::transition_scan::rows(r, q, t),
+            Self::Http(r) => crate::transition_scan::rows(r, q, t),
+        }
+    }
+
+    /// Metadata, whether the store holds `boundary_m`, and the tiles in the bbox.
+    #[cfg(feature = "extension")]
+    pub(crate) fn overview(
+        &self,
+        p: &Params,
+    ) -> Result<(&SoilmotifMetadata, bool, Vec<Tile>), BoxErr> {
+        match self {
+            Self::Fs(r) => Ok((r.metadata(), r.has_boundary_m(), tiles(r, p)?)),
+            Self::Http(r) => Ok((r.metadata(), r.has_boundary_m(), tiles(r, p)?)),
+        }
+    }
+
     #[doc(hidden)]
     pub fn compute_tile(
         &self,
@@ -565,7 +600,7 @@ mod decode_test_hooks {
 }
 
 #[cfg(feature = "extension")]
-mod vtab {
+pub(crate) mod vtab {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
@@ -641,7 +676,7 @@ mod vtab {
 
     pub struct ReadSoilmotifZarr;
 
-    fn f64_param(b: &BindInfo, name: &str) -> Result<Option<f64>, BoxErr> {
+    pub(crate) fn f64_param(b: &BindInfo, name: &str) -> Result<Option<f64>, BoxErr> {
         match b.get_named_parameter(name) {
             Some(v) if !v.is_null() => {
                 let d = v.to_double();
@@ -655,7 +690,7 @@ mod vtab {
         }
     }
 
-    fn str_param(b: &BindInfo, name: &str, default: &str) -> String {
+    pub(crate) fn str_param(b: &BindInfo, name: &str, default: &str) -> String {
         match b.get_named_parameter(name) {
             Some(v) if !v.is_null() => v.to_string(),
             _ => default.to_string(),

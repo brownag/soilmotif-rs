@@ -31,6 +31,10 @@ criterion = { version = "=0.8.2", default-features = false }
 name = "zarr_fixture"
 path = "tests/support/zarr/gen_fixture.rs"
 
+[[example]]
+name = "transition_fixture"
+path = "tests/support/transition/gen_fixture.rs"
+
 [[bench]]
 name = "scan"
 harness = false

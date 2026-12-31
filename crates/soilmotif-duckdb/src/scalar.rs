@@ -14,8 +14,8 @@ pub fn register(con: &duckdb::Connection) -> Result<(), Box<dyn std::error::Erro
 }
 
 #[cfg(feature = "extension")]
-mod imp {
-    use duckdb::core::{DataChunkHandle, ListVector, LogicalTypeHandle, LogicalTypeId};
+pub(crate) mod imp {
+    use duckdb::core::{DataChunkHandle, FlatVector, ListVector, LogicalTypeHandle, LogicalTypeId};
     use duckdb::ffi::duckdb_string_t;
     use duckdb::types::DuckString;
     use duckdb::vscalar::{ScalarFunctionSignature, VScalar};
@@ -30,16 +30,16 @@ mod imp {
     use soilmotif_core::{QuadCoeffs, SplineFidelity};
     use std::error::Error;
 
-    type Res<T> = Result<T, Box<dyn Error>>;
+    pub(crate) type Res<T> = Result<T, Box<dyn Error>>;
 
-    fn fail(func: &str, row: usize, reason: impl std::fmt::Display) -> Box<dyn Error> {
+    pub(crate) fn fail(func: &str, row: usize, reason: impl std::fmt::Display) -> Box<dyn Error> {
         format!("soilmotif: {func}: {reason} (row {row})").into()
     }
 
-    fn ty(id: LogicalTypeId) -> LogicalTypeHandle {
+    pub(crate) fn ty(id: LogicalTypeId) -> LogicalTypeHandle {
         id.into()
     }
-    fn list_of(id: LogicalTypeId) -> LogicalTypeHandle {
+    pub(crate) fn list_of(id: LogicalTypeId) -> LogicalTypeHandle {
         LogicalTypeHandle::list(&ty(id))
     }
     fn spline_type() -> LogicalTypeHandle {
@@ -56,18 +56,22 @@ mod imp {
 
     // ---- input helpers ----
 
-    fn doubles(input: &DataChunkHandle, col: usize) -> Vec<Option<f64>> {
-        let n = input.len();
-        let v = input.flat_vector(col);
+    pub(crate) fn doubles(input: &DataChunkHandle, col: usize) -> Vec<Option<f64>> {
+        values(&input.flat_vector(col), input.len())
+    }
+
+    pub(crate) fn values(v: &FlatVector, n: usize) -> Vec<Option<f64>> {
         let s = unsafe { v.as_slice_with_len::<f64>(n) };
         (0..n)
             .map(|i| (!v.row_is_null(i as u64)).then_some(s[i]))
             .collect()
     }
 
-    fn strings(input: &DataChunkHandle, col: usize) -> Vec<Option<String>> {
-        let n = input.len();
-        let v = input.flat_vector(col);
+    pub(crate) fn strings(input: &DataChunkHandle, col: usize) -> Vec<Option<String>> {
+        texts(&input.flat_vector(col), input.len())
+    }
+
+    pub(crate) fn texts(v: &FlatVector, n: usize) -> Vec<Option<String>> {
         let s = unsafe { v.as_slice_with_len::<duckdb_string_t>(n) };
         (0..n)
             .map(|i| {
@@ -78,7 +82,7 @@ mod imp {
     }
 
     /// Per row: `None` for a NULL list, else its elements (`None` for NULL elements).
-    fn lists_checked<T: Copy>(lv: &ListVector, n: usize) -> Vec<Option<Vec<Option<T>>>> {
+    pub(crate) fn lists_checked<T: Copy>(lv: &ListVector, n: usize) -> Vec<Option<Vec<Option<T>>>> {
         let total = lv.len();
         let child = (total > 0).then(|| lv.child(total));
         (0..n)
@@ -102,7 +106,12 @@ mod imp {
             .collect()
     }
 
-    fn no_nulls<T: Copy>(func: &str, row: usize, what: &str, v: &[Option<T>]) -> Res<Vec<T>> {
+    pub(crate) fn no_nulls<T: Copy>(
+        func: &str,
+        row: usize,
+        what: &str,
+        v: &[Option<T>],
+    ) -> Res<Vec<T>> {
         v.iter()
             .map(|x| x.ok_or_else(|| fail(func, row, format!("NULL element in {what}"))))
             .collect()
@@ -110,7 +119,7 @@ mod imp {
 
     // ---- output helpers ----
 
-    fn write_list<T: Copy>(lv: &mut ListVector, rows: &[Option<Vec<T>>]) {
+    pub(crate) fn write_list<T: Copy>(lv: &mut ListVector, rows: &[Option<Vec<T>>]) {
         let total: usize = rows.iter().flatten().map(Vec::len).sum();
         lv.set_len(total);
         let mut off = 0;
