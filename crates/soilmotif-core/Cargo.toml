@@ -1,6 +1,6 @@
 [package]
 name = "soilmotif-core"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "Scalar equal-area spline fitting, depth evaluation and carbon stock for soil profiles"
