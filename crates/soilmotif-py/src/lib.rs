@@ -12,11 +12,16 @@ use arrow_schema::{DataType, Field, Schema};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyCapsule;
+use soilmotif_arrow::transition::{
+    fit_transitions as arrow_fit_transitions, Replacement, TransitionBatch, TransitionBatchError,
+    TransitionOptions, Weighting,
+};
 use soilmotif_arrow::{
     eval_to_record_batch, export_record_batch, fit_batch as arrow_fit_batch, fit_to_record_batch,
     horizons_to_csr, import_record_batch, import_stream_from_raw, interval_mean_to_record_batch,
     stock_to_record_batch, ArrowAdapterError,
 };
+use soilmotif_core::transition::{Distinctness, Domain, Scale};
 use soilmotif_core::SplineFidelity;
 
 #[derive(FromPyObject)]
@@ -350,6 +355,141 @@ fn stock_batch<'py>(
     export_to_pyarrow(py, out)
 }
 
+fn transition_err_to_py(err: TransitionBatchError) -> PyErr {
+    PyValueError::new_err(err.to_string())
+}
+
+#[derive(FromPyObject)]
+enum ReplacementArg {
+    Rule(String),
+    Same(f64),
+    PerPart(Vec<f64>),
+}
+
+/// Plateau-and-transition profiles, from `fit_transitions`.
+#[pyclass(frozen)]
+struct TransitionFit(TransitionBatch);
+
+#[pymethods]
+impl TransitionFit {
+    /// One row per input row: `status`, plateaus, ramp fractions, transition
+    /// widths (cm) and overshoot. Rows that were left out have NaN numbers.
+    fn table<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let out = self.0.to_record_batch().map_err(transition_err_to_py)?;
+        export_to_pyarrow(py, out)
+    }
+
+    /// Values at `depths` (cm) per profile. Depths without data give NaN.
+    fn evaluate<'py>(&self, py: Python<'py>, depths: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let out = self.0.evaluate(&depths).map_err(transition_err_to_py)?;
+        export_to_pyarrow(py, out)
+    }
+
+    /// Means over `intervals` of `(z_top, z_bottom)` cm per profile.
+    ///
+    /// `weighting` is `"depth"`, `"fine_earth"` (needs `bd` and `rf`) or
+    /// `"mineral"` (needs `bd`, `rf` and `om` in percent).
+    #[pyo3(signature = (intervals, *, weighting="depth"))]
+    fn interval_mean<'py>(
+        &self,
+        py: Python<'py>,
+        intervals: Vec<(f64, f64)>,
+        weighting: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let weighting = match weighting {
+            "depth" => Weighting::Depth,
+            "fine_earth" => Weighting::FineEarth,
+            "mineral" => Weighting::Mineral,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "weighting must be 'depth', 'fine_earth' or 'mineral', got '{other}'"
+                )))
+            }
+        };
+        let out = self
+            .0
+            .interval_mean(&intervals, weighting)
+            .map_err(transition_err_to_py)?;
+        export_to_pyarrow(py, out)
+    }
+}
+
+/// Fit plateau-and-transition profiles to the columns named in `parts`.
+///
+/// Two or more parts are a composition that sums to `total`; rows more than
+/// `tolerance` away from it are left out. One part is a property between
+/// `limits`. `scale` is `"original"` or `"log_ratio"`.
+///
+/// `width` is the fraction of the widest transition that fits. An optional
+/// `width_below` column gives widths in cm instead, per horizon.
+///
+/// `replacement` is what zeros become before a log-ratio fit: one value, one per
+/// part, or `"half_step"` for half of each column's finest decimal step.
+#[pyfunction]
+#[pyo3(signature = (batch, parts, *, scale="original", width=0.5, limits=(0.0, 100.0), total=100.0, tolerance=2.0, replacement=None))]
+#[allow(clippy::too_many_arguments)]
+fn fit_transitions(
+    py: Python<'_>,
+    batch: &Bound<'_, PyAny>,
+    parts: Vec<String>,
+    scale: &str,
+    width: f64,
+    limits: (f64, f64),
+    total: f64,
+    tolerance: f64,
+    replacement: Option<ReplacementArg>,
+) -> PyResult<TransitionFit> {
+    let scale = match scale {
+        "original" => Scale::Original,
+        "log_ratio" => Scale::LogRatio,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "scale must be 'original' or 'log_ratio', got '{other}'"
+            )))
+        }
+    };
+    let replacement = match replacement {
+        None => Replacement::None,
+        Some(ReplacementArg::Rule(rule)) if rule == "half_step" => Replacement::HalfReportingStep,
+        Some(ReplacementArg::Rule(rule)) => {
+            return Err(PyValueError::new_err(format!(
+                "replacement must be a number, a list or 'half_step', got '{rule}'"
+            )))
+        }
+        Some(ReplacementArg::Same(v)) => Replacement::PerPart(vec![v; parts.len()]),
+        Some(ReplacementArg::PerPart(v)) => Replacement::PerPart(v),
+    };
+    let domain = if parts.len() == 1 {
+        Domain::Bounded {
+            low: limits.0,
+            high: limits.1,
+        }
+    } else {
+        Domain::Composition { total }
+    };
+    let options = TransitionOptions {
+        parts,
+        domain,
+        tolerance,
+        scale,
+        relative_width: width,
+        replacement,
+    };
+    let rb = import_from_py(py, batch)?;
+    arrow_fit_transitions(&rb, &options)
+        .map(TransitionFit)
+        .map_err(transition_err_to_py)
+}
+
+/// Transition width in cm for each field class of boundary distinctness.
+#[pyfunction]
+fn distinctness_widths() -> Vec<(&'static str, f64)> {
+    Distinctness::ALL
+        .iter()
+        .map(|d| (d.name(), d.width_cm()))
+        .collect()
+}
+
 #[pymodule]
 fn soilmotif_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ArrowBatchCapsule>()?;
@@ -357,5 +497,8 @@ fn soilmotif_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(eval_batch, m)?)?;
     m.add_function(wrap_pyfunction!(interval_mean_batch, m)?)?;
     m.add_function(wrap_pyfunction!(stock_batch, m)?)?;
+    m.add_class::<TransitionFit>()?;
+    m.add_function(wrap_pyfunction!(fit_transitions, m)?)?;
+    m.add_function(wrap_pyfunction!(distinctness_widths, m)?)?;
     Ok(())
 }
