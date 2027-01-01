@@ -367,7 +367,19 @@ fn assert_core_error(actual: ArrowAdapterError, expected: CsrError) {
 
 #[test]
 fn mixed_group_eval_and_stock_match_scalar_exactly() {
-    let depths = [f64::NAN, -0.1, 0.0, 11.0, 12.0, 13.1, 14.0, 24.0, 91.0];
+    // 12.0000001 is 12 as f32, so it is the bottom of a profile that ends at 12.
+    let depths = [
+        f64::NAN,
+        -0.1,
+        0.0,
+        11.0,
+        12.0,
+        12.0000001,
+        13.1,
+        14.0,
+        24.0,
+        91.0,
+    ];
     for n in [1, 2, 7, 32, 33, 65] {
         for gap in [false, true] {
             let batch = mixed_batch(n, gap);

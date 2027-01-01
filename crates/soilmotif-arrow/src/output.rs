@@ -116,11 +116,11 @@ mod simd {
                 .max()
                 .unwrap();
             packed.resize(count, h);
-            let mut extents = [(0.0, 0.0); CHUNK];
+            let mut extents = [(0.0f32, 0.0f32); CHUNK];
             for (lane, i) in (start..end).enumerate() {
                 let (segments, bounds) = profile(fit, i);
                 packed.set_profile(lane, segments, bounds);
-                extents[lane] = (f64::from(bounds[0]), f64::from(bounds[segments.len()]));
+                extents[lane] = (bounds[0], bounds[segments.len()]);
             }
             let soa = packed.as_soa();
             let mut coordinates = [0.0; CHUNK];
@@ -128,8 +128,13 @@ mod simd {
             let mut in_domain = [false; CHUNK];
             for (j, &depth) in depths.iter().enumerate() {
                 for (lane, &(top, bottom)) in extents[..count].iter().enumerate() {
-                    in_domain[lane] = (top..=bottom).contains(&depth);
-                    coordinates[lane] = if in_domain[lane] { depth } else { top };
+                    // Like `csr::eval_csr`: the bounds are f32, so compare as f32.
+                    in_domain[lane] = (top..=bottom).contains(&(depth as f32));
+                    coordinates[lane] = if in_domain[lane] {
+                        depth.clamp(f64::from(top), f64::from(bottom))
+                    } else {
+                        f64::from(top)
+                    };
                 }
                 if spline::eval_batch_unfused(&soa, &coordinates[..count], &mut values[..count])
                     .is_err()

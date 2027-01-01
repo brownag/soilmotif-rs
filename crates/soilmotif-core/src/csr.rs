@@ -324,16 +324,27 @@ pub fn fit_csr(
     Ok(seg_cursor)
 }
 
+/// `z`, moved onto the fitted extent if it is inside after rounding to `f32`.
+///
+/// The fit holds its edges as `f32`, so an exact profile bottom such as 152.4 cm
+/// can be just below the one in the fit.
+fn within_extent(z: f64, bounds: &[f32]) -> Option<f64> {
+    let (lo, hi) = (bounds[0], bounds[bounds.len() - 1]);
+    (lo..=hi)
+        .contains(&(z as f32))
+        .then(|| z.clamp(f64::from(lo), f64::from(hi)))
+}
+
 fn eval_one(
     segs: &[QuadCoeffs],
     bounds: &[f32],
     depth: f64,
     clamp: ClampPolicy,
 ) -> Result<f64, SoilMotifError> {
-    if !(f64::from(bounds[0])..=f64::from(bounds[segs.len()])).contains(&depth) {
-        return Ok(f64::NAN);
+    match within_extent(depth, bounds) {
+        Some(depth) => evaluate(segs, bounds, depth, clamp),
+        None => Ok(f64::NAN),
     }
-    evaluate(segs, bounds, depth, clamp)
 }
 
 fn clamp_policy(vlow: f64, vhigh: f64) -> ClampPolicy {
@@ -400,10 +411,10 @@ pub fn interval_means_csr(
     let clamp = clamp_policy(vlow, vhigh);
     for i in 0..n_profiles {
         let (s, b) = fit.profile(i);
-        let (lo, hi) = (f64::from(b[0]), f64::from(b[s.len()]));
         let row = i * n_intervals;
         for (k, w) in breaks.windows(2).enumerate() {
-            if !(w[0] >= lo && w[1] <= hi && w[0] < w[1]) {
+            let covered = w.iter().all(|&z| within_extent(z, b).is_some());
+            if !(covered && w[0] < w[1]) {
                 out[row + k] = f64::NAN;
                 continue;
             }
@@ -451,8 +462,9 @@ pub fn interval_mean_csr(
         let (s, b) = fit.profile(i);
         let row = i * intervals.len();
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
-            out[row + j] = interval_mean(s, b, z_top, z_bottom)
-                .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+            let [from, to] = [z_top, z_bottom].map(|z| within_extent(z, b).unwrap_or(z));
+            out[row + j] =
+                interval_mean(s, b, from, to).map_err(|e| err(CsrErrorKind::Spline(e), i))?;
         }
     }
     Ok(())
@@ -505,9 +517,10 @@ pub fn weighted_interval_mean_csr(
         let (s, b) = fit.profile(i);
         let row = i * intervals.len();
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
+            // The fit holds its edges as f32, so depths are compared as f32.
+            let [z_top, z_bottom] = [z_top, z_bottom].map(|z| f64::from(z as f32));
             let (mut reached, mut mass, mut sum) = (z_top, 0.0, 0.0);
             for k in r.clone() {
-                // The fit holds its edges as f32.
                 let from = z_top.max(f64::from(csr.top[k] as f32));
                 let to = z_bottom.min(f64::from(csr.bottom[k] as f32));
                 if to <= from {

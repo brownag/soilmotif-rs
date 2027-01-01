@@ -493,6 +493,56 @@ fn covers_all_csr_error_kinds_and_preserves_outputs_on_error() {
 }
 
 #[test]
+fn a_profile_covers_its_own_edges() {
+    // As f32, 12.3 rounds up and 152.4 rounds down, so the exact edges are just
+    // outside the fit. 12.7 rounds down.
+    for z0 in [12.3, 12.7] {
+        let (top, bottom) = ([z0, 30.0], [30.0, 152.4]);
+        let csr = sample_csr(&top, &bottom, &[4.0, 1.0], &[0, 2], None, None);
+        let mut segments = [QuadCoeffs::default(); 4];
+        let (mut bounds, mut seg_offsets) = ([0.0f32; 5], [0usize; 2]);
+        let n = fit_csr(
+            &csr,
+            &[0.0],
+            SplineFidelity::Unweighted,
+            &mut segments,
+            &mut bounds,
+            &mut seg_offsets,
+        )
+        .unwrap();
+        let fit = FitRef {
+            segments: &segments[..n],
+            bounds: &bounds[..=n],
+            seg_offsets: &seg_offsets,
+        };
+
+        let mut at = [0.0; 4];
+        eval_csr(&fit, &[z0, 152.4, z0 - 1e-3, 152.401], -1e6, 1e6, &mut at).unwrap();
+        assert!(at[0].is_finite() && at[1].is_finite());
+        assert!(at[2].is_nan() && at[3].is_nan());
+
+        let mut binned = [0.0; 1];
+        interval_means_csr(&fit, &[z0, 152.4], -1e6, 1e6, &mut binned).unwrap();
+        assert!(binned[0].is_finite());
+
+        let intervals = [(z0, 152.4), (30.0, 152.4), (z0, 30.0), (z0, 152.401)];
+        let (mut depth, mut mass) = ([0.0; 4], [0.0; 4]);
+        interval_mean_csr(&fit, &intervals, &mut depth).unwrap();
+        weighted_interval_mean_csr(&fit, &csr, &[1.5, 1.5], &intervals, &mut mass).unwrap();
+        let whole = ((30.0 - z0) * 4.0 + 122.4) / (152.4 - z0);
+        for (j, want) in [whole, 1.0, 4.0].into_iter().enumerate() {
+            assert!((depth[j] - want).abs() < 1e-5, "{z0} {j}: {}", depth[j]);
+            assert!((mass[j] - want).abs() < 1e-5, "{z0} {j}: {}", mass[j]);
+        }
+        assert!(depth[3].is_nan() && mass[3].is_nan());
+
+        // An interval that starts at a horizon does not touch the one above it.
+        weighted_interval_mean_csr(&fit, &csr, &[f64::NAN, 1.5], &intervals, &mut mass).unwrap();
+        assert!(mass[0].is_nan() && mass[1].is_finite());
+    }
+}
+
+#[test]
 fn weighted_interval_means_match_brute_force_and_need_full_mass() {
     // Profile 0 is contiguous, 1 has a gap at 10-20, 2 is a light layer on a dense one.
     let top = [0.0, 12.3, 40.0, 0.0, 20.0, 0.0, 10.0];
