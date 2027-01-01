@@ -45,3 +45,17 @@ def test_composition_rules():
 def test_log_ratio_rejects_zero():
     with pytest.raises(ValueError, match="strictly inside"):
         fit([0, 10], [10, 20], [[50, 50, 0], [40, 40, 20]], ("composition", 100.0), "log_ratio")
+
+
+def test_reference_stops_or_gives_nan_where_the_core_does():
+    bounded = ("bounded", 0.0, 100.0)
+    with pytest.raises(ValueError, match="no transition"):
+        fit([0], [10], [[101]], bounded)
+    _, status = close_rows([[0, 0, 0]], tolerance=100 - 1e-9)
+    assert status == ["sum_out_of_range"]
+    top, bottom = [0, 20], [10, 30]
+    args = (top, bottom, *fit(top, bottom, [[5], [7]], bounded), bounded, "original")
+    for z0, z1 in [(5, 25), (12, 18), (0, 40), (40, 50), (5, 5)]:
+        assert np.isnan(interval_mean(*args, z0, z1)).all()
+    assert np.isnan(interval_mean(*args, 0, 10, [0.0, 1.0])).all()
+    np.testing.assert_allclose(interval_mean(*args, 2, 8), [5])

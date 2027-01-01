@@ -665,9 +665,21 @@ impl TransitionRef<'_> {
             (0.0..=0.5).contains(&u)
                 && (0.0..=0.5).contains(&l)
                 && (u == 0.0 || touches_above)
-                && (l == 0.0 || touches_below)
+                // Both ramps of a transition, or a step.
+                && if touches_below {
+                    (l > 0.0) == (self.upper[k + 1] > 0.0)
+                } else {
+                    l == 0.0
+                }
         });
-        if plateaus_ok && ramps_ok {
+        let sums_ok = match self.domain {
+            Domain::Bounded { .. } => true,
+            Domain::Composition { total } => self
+                .plateau
+                .chunks_exact(self.parts)
+                .all(|row| fabs(row.iter().sum::<f64>() - total) <= slack),
+        };
+        if plateaus_ok && ramps_ok && sums_ok {
             Ok(())
         } else {
             Err(TransitionError::InvalidFit)

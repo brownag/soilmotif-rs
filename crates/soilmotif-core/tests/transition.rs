@@ -307,6 +307,43 @@ fn rows_with_rounded_sums_fit() {
     assert!(Owned::new(&[0.0], &[10.0], &whole, domain, Scale::Original, HALF).is_ok());
 }
 
+/// No tolerance makes a row without any part usable.
+#[test]
+fn an_empty_row_is_never_usable() {
+    let mut out = [0.0; 3];
+    let status = close_row(&[0.0; 3], 100.0, 100.0 - 1e-9, None, &mut out).unwrap();
+    assert_eq!(status, RowStatus::SumOutOfRange);
+    assert!(out.iter().all(|v| v.is_nan()));
+}
+
+/// Stored fits can be changed by a codec, or come from elsewhere.
+#[test]
+fn a_fit_that_breaks_the_model_is_refused() {
+    let domain = Domain::Composition { total: 100.0 };
+    let check = |plateau: &[f64], upper: &[f64], lower: &[f64]| {
+        let fit = TransitionRef {
+            top: &[0.0, 10.0],
+            bottom: &[10.0, 30.0],
+            plateau,
+            upper,
+            lower,
+            parts: 2,
+            domain,
+            scale: Scale::Original,
+        };
+        fit.validate()
+    };
+    let ok = [60.0, 40.0, 30.0, 70.0];
+    assert_eq!(check(&ok, &[0.0, 0.2], &[0.3, 0.0]), Ok(()));
+    assert_eq!(check(&ok, &[0.0; 2], &[0.0; 2]), Ok(()));
+    let bad = Err(TransitionError::InvalidFit);
+    // A ramp on one side only would leave a kink.
+    assert_eq!(check(&ok, &[0.0, 0.2], &[0.0; 2]), bad);
+    assert_eq!(check(&ok, &[0.0; 2], &[0.3, 0.0]), bad);
+    // Parts that do not sum to the total.
+    assert_eq!(check(&[60.0, 40.03, 30.0, 70.0], &[0.0; 2], &[0.0; 2]), bad);
+}
+
 proptest! {
     /// Averages match, values stay possible, and parts sum to the total, on both
     /// scales and for any widths.

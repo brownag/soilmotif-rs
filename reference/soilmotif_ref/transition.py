@@ -22,7 +22,7 @@ def close_rows(rows, total=100.0, tolerance=2.0, replacement=None):
             status.append("missing")
         elif (row < 0).any():
             status.append("negative")
-        elif not abs(row.sum() - total) <= tolerance + 1e-9 * total:
+        elif not abs(row.sum() - total) <= tolerance + 1e-9 * total or row.sum() == 0:
             status.append("sum_out_of_range")
         else:
             x = row * total / row.sum()
@@ -118,6 +118,8 @@ def fit(top, bottom, means, domain, scale="original", relative=0.5, widths=None)
             p, bad = _solve_log_ratio(h, means, upper, lower, domain, 1e-11 * (high - low))
         if not bad.any():
             return p, upper, lower
+        if not any((bad[k] or bad[k + 1]) and lower[k] + upper[k + 1] > 0 for k in range(len(h) - 1)):
+            raise ValueError("averages not reached, and no transition is left to narrow")
         for k in range(len(h) - 1):
             if (bad[k] or bad[k + 1]) and lower[k] + upper[k + 1] > 0:
                 halvings[k] += 1
@@ -164,11 +166,16 @@ def evaluate(top, bottom, plateau, upper, lower, domain, scale, depths):
 
 
 def interval_mean(top, bottom, plateau, upper, lower, domain, scale, z0, z1, density=None):
-    """Mean over [z0, z1] by dense numerical integration, weighted by density."""
+    """Mean over [z0, z1] by dense numerical integration, weighted by density.
+
+    NaN where the horizons do not cover the whole interval, or hold no mass.
+    """
     x, w = np.polynomial.legendre.leggauss(40)
-    total, weight = 0.0, 0.0
+    total, weight, reached = np.zeros(np.shape(plateau)[1]), 0.0, z0
     for k in range(len(top)):
         h = bottom[k] - top[k]
+        if top[k] <= reached < bottom[k]:
+            reached = min(bottom[k], z1)
         cuts = [top[k], top[k] + upper[k] * h, bottom[k] - lower[k] * h, bottom[k]]
         for a, b in zip(cuts, cuts[1:]):
             a, b = max(a, z0), min(b, z1)
@@ -179,6 +186,8 @@ def interval_mean(top, bottom, plateau, upper, lower, domain, scale, z0, z1, den
             y = evaluate(top, bottom, plateau, upper, lower, domain, scale, z)
             total = total + d * (b - a) / 2 * (w @ y)
             weight += d * (b - a)
+    if reached != z1 or z1 <= z0 or not weight > 0:
+        return np.full(total.shape, np.nan)
     return total / weight
 
 

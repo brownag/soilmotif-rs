@@ -72,7 +72,10 @@ pub fn close_row(
         RowStatus::Missing
     } else if row.iter().any(|&v| v < 0.0) {
         RowStatus::Negative
-    } else if !(libm::fabs(sum - total) <= tolerance + 1e-9 * total) {
+    } else if !(libm::fabs(sum - total) <= tolerance + 1e-9 * total)
+        // Nothing to rescale, whatever the tolerance.
+        || !(total / sum).is_finite()
+    {
         RowStatus::SumOutOfRange
     } else {
         RowStatus::Usable
