@@ -471,6 +471,8 @@ pub fn interval_mean_csr(
 /// An interval that horizons do not fully cover, that touches a horizon with a NaN
 /// density, or that has no mass yields `f64::NAN`. A gap between horizons has no
 /// known mass, so intervals across it yield `f64::NAN` as well.
+/// Edges are compared as `f32`, so next to a gap or a NaN density, an interval too
+/// narrow for `f32` at the edge can yield `f64::NAN` too.
 ///
 /// A negative or infinite density, or a `csr` with other horizon edges than `fit`, is
 /// an error, and `out` is left untouched. A fit does not record which segments are
@@ -525,8 +527,19 @@ pub fn weighted_interval_mean_csr(
         let (s, b) = fit.profile(i);
         let row = i * intervals.len();
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
-            // The fit holds its edges as f32, so depths are compared as f32.
-            let [z_top, z_bottom] = [z_top, z_bottom].map(|z| f64::from(z as f32));
+            // The fit holds its edges as f32. An end that is an edge as f32 moves onto
+            // it, so that the interval does not touch the horizon on the other side.
+            // Other ends, and an interval that would become empty, keep their f64.
+            let ends = [z_top, z_bottom];
+            let on_edges = ends.map(|z| match z as f32 {
+                edge if b.contains(&edge) => f64::from(edge),
+                _ => z,
+            });
+            let [z_top, z_bottom] = if on_edges[0] < on_edges[1] {
+                on_edges
+            } else {
+                ends.map(|z| within_extent(z, b).unwrap_or(z))
+            };
             let (mut reached, mut mass, mut sum) = (z_top, 0.0, 0.0);
             for k in r.clone() {
                 let from = z_top.max(f64::from(csr.top[k] as f32));

@@ -540,6 +540,19 @@ fn a_profile_covers_its_own_edges() {
         weighted_interval_mean_csr(&fit, &csr, &[f64::NAN, 1.5], &intervals, &mut mass).unwrap();
         assert!(mass[0].is_nan() && mass[1].is_finite());
 
+        // Narrower than f32 can tell apart: inside a horizon, and on both sides of an
+        // edge. Then past the bottom, where nothing is left.
+        let narrow = [(50.0, 50.0000001), (30.0, 30.0000001), (29.9999999, 30.0)];
+        let (mut depth, mut mass) = ([0.0; 3], [0.0; 3]);
+        interval_mean_csr(&fit, &narrow, &mut depth).unwrap();
+        weighted_interval_mean_csr(&fit, &csr, &[1.5, 1.5], &narrow, &mut mass).unwrap();
+        for (d, m) in depth.iter().zip(&mass) {
+            assert!((d - m).abs() < 1e-6, "{d} vs {m}");
+        }
+        let past = [(152.4, 152.4000001)];
+        weighted_interval_mean_csr(&fit, &csr, &[1.5, 1.5], &past, &mut mass).unwrap();
+        assert!(mass[0].is_nan());
+
         // Horizons that are not those of the fit.
         let other = sample_csr(&top, &[25.0, 152.4], &[4.0, 1.0], &[0, 2], None, None);
         let mut out = [7.0; 4];
