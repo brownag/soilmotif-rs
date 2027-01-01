@@ -68,7 +68,7 @@ mod profile {
         pub(super) scale: String,
     }
 
-    fn describe(e: TransitionError, used: &[usize]) -> String {
+    pub(super) fn describe(e: TransitionError, used: &[usize]) -> String {
         use TransitionError::*;
         let horizon = |k: usize| used[k] + 1;
         match e {
@@ -87,6 +87,7 @@ mod profile {
                 "the log-ratio fit did not reach the averages; use a narrower width or scale 'original'"
                     .into()
             }
+            InvalidFit => "not a valid fit: a value is outside the limits, the parts do not sum to the total, or the ramps do not match".into(),
             other => format!("{other:?}"),
         }
     }
@@ -215,7 +216,7 @@ mod imp {
     use soilmotif_core::composition::reporting_step;
     use soilmotif_core::transition::{evaluate, interval_mean, Domain, Scale, TransitionRef};
 
-    use super::profile::{domain, fit_profile, scale, Fitted, Settings, Values};
+    use super::profile::{describe, domain, fit_profile, scale, Fitted, Settings, Values};
     use crate::scalar::imp::{
         doubles, fail, list_of, lists_checked, no_nulls, strings, texts, ty, values, write_list,
         Res,
@@ -537,7 +538,8 @@ mod imp {
                     return Ok(None);
                 };
                 let mut v = vec![0.0; fit.parts];
-                evaluate(&fit.profile(), &[z], &mut v).map_err(|e| fail(F, i, format!("{e:?}")))?;
+                evaluate(&fit.profile(), &[z], &mut v)
+                    .map_err(|e| fail(F, i, describe(e, &fit.used)))?;
                 Ok(Some(v))
             });
             write_parts(out, rows.collect::<Res<_>>()?);
@@ -587,7 +589,7 @@ mod imp {
                 };
                 let mut v = vec![0.0; fit.parts];
                 interval_mean(&fit.profile(), &[a], &[b], density.as_deref(), &mut v)
-                    .map_err(|e| fail(F, i, format!("{e:?}")))?;
+                    .map_err(|e| fail(F, i, describe(e, &fit.used)))?;
                 rows.push(Some(v));
             }
             write_parts(out, rows);

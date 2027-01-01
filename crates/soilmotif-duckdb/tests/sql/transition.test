@@ -74,6 +74,12 @@ SELECT count(sm_transition_at(f, 12)) FROM (SELECT i, f FROM some_fits ORDER BY 
 ----
 40000
 
+# Plateaus that were rounded in SQL no longer sum to the total.
+statement error
+SELECT sm_transition_at({'top': [0.0], 'bottom': [10.0], 'plateau': [[33.33], [33.33], [33.33]], 'upper': [0.0], 'lower': [0.0], 'overshoot': [0.0], 'status': ['usable'], 'low': 0.0, 'high': 100.0, 'scale': 'original'}, 5)
+----
+the parts do not sum to the total
+
 # No value where the profile does not cover the depth.
 query IIIII
 SELECT sm_transition_at(f, 15), sm_transition_at(f, 60), sm_transition_mean(f, 5, 15), sm_transition_mean(f, 0, 60), sm_transition_at(f, 5) IS NULL FROM (SELECT sm_fit_transition([0, 10, 20], [10, 20, 50], [[5, NULL, 7]]) AS f)
