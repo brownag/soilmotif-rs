@@ -11,14 +11,16 @@ use zarrs::metadata::NodeMetadata;
 use zarrs::metadata_ext::group::consolidated_metadata::{
     ConsolidatedMetadata, ConsolidatedMetadataKind,
 };
+use zarrs::node::NodePath;
 use zarrs::storage::ReadableWritableStorageTraits;
 
 use crate::error::ZarrError;
 use crate::quantize::{
-    encode_f32_bytes, validate_codec, zarrs_data_type, zarrs_fill_value, zarrs_sharding_codec,
-    DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
+    encode_f32_bytes, stored_value, validate_codec, zarrs_data_type, zarrs_fill_value,
+    zarrs_sharding_codec, DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
 };
-use crate::schema::{CodecSpec, PropertyEntry, SoilmotifMetadata};
+use crate::schema::{CodecSpec, EncodingKind, PropertyEntry, SoilmotifMetadata};
+use crate::transition::{TransitionPixel, TransitionSpec};
 
 /// Default inner subchunk shape `(horizon, y, x)` for `soilmotif.v1` 3D arrays.
 pub const DEFAULT_SUBCHUNK_SHAPE: [u64; 3] = [1, 64, 64];
@@ -221,6 +223,15 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
         }
     }
 
+    if data.metadata.encoding == EncodingKind::PlateauTransition
+        && nh > 1
+        && data.boundary_z.is_none()
+    {
+        return Err(ZarrError::InvalidMetadata(
+            "encoding plateau_transition needs boundary_z".to_string(),
+        ));
+    }
+
     let declared_arrays = collect_declared_arrays(data.metadata)?;
     for (name, _) in &declared_arrays {
         let Some(buf) = data.arrays.get(name) else {
@@ -243,6 +254,26 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
         }
     }
 
+    let mut codecs = BTreeMap::new();
+    for (name, entry) in &declared_arrays {
+        let codec = match entry {
+            PropertyEntry::Scalar(_) => config.codec_for_array(name, false),
+            PropertyEntry::TextureIlr(_) => config.codec_for_array(name, true),
+            PropertyEntry::Transition(_) => match config.array_codecs.get(name) {
+                Some(&codec) => codec,
+                None => CodecSpec::Float32,
+            },
+        };
+        validate_codec(codec)?;
+        codecs.insert(name.clone(), codec);
+    }
+    for (name, entry) in &data.metadata.properties {
+        if let PropertyEntry::Transition(spec) = entry {
+            check_transition(name, spec, data, &codecs)?;
+        }
+    }
+
+    // Nothing is written before this point, so refused values leave a store as it was.
     let (subchunk_3d, shard_3d) = config.resolve_shapes(nh)?;
     let subchunk_2d = to_chunk_shape(&[subchunk_3d[1], subchunk_3d[2]])?;
     let shard_2d = vec![shard_3d[1], shard_3d[2]];
@@ -328,10 +359,9 @@ pub fn write_soilmotif_store<TStorage: ?Sized + ReadableWritableStorageTraits + 
     }
 
     // 3D parameter arrays: (horizon, y, x)
-    for (name, is_ilr) in declared_arrays {
+    for name in declared_arrays.into_keys() {
         let values = data.arrays[&name];
-        let codec = config.codec_for_array(&name, is_ilr);
-        validate_codec(codec)?;
+        let codec = codecs[&name];
         let arr = write_sharded_f32_array(
             storage.clone(),
             &name,
@@ -372,28 +402,104 @@ fn to_chunk_shape(dims: &[u64]) -> Result<ChunkShape, ZarrError> {
         .collect::<Result<Vec<_>, _>>()
 }
 
+/// Check the profiles as a reader will get them back from `codecs`.
+///
+/// A codec can store a missing horizon as a number, cut a value off at the end of
+/// its range, or move one to where [`TransitionSpec::pixel`] refuses the profile.
+fn check_transition(
+    property: &str,
+    spec: &TransitionSpec,
+    data: &SoilmotifGridData<'_>,
+    codecs: &BTreeMap<String, CodecSpec>,
+) -> Result<(), ZarrError> {
+    let (nh, n_pixels) = (data.metadata.max_horizons, data.z_max.len());
+    let arrays: Vec<_> = spec
+        .arrays
+        .iter()
+        .map(|name| (name, data.arrays[name], codecs[name]))
+        .collect();
+    let mut buffer = TransitionPixel::default();
+    for pixel in 0..n_pixels {
+        let stored = |i: usize, h: usize| {
+            let (name, values, codec) = arrays[i];
+            let v = values[h * n_pixels + pixel];
+            let back = stored_value(v, codec);
+            if let CodecSpec::FixedScaleOffsetI16 { scale, .. } = codec {
+                // Rounding moves a value by half a step. NaN fails this test too.
+                if !(f64::from((back - v).abs()) <= 1.0 / scale.abs()) {
+                    return Err(format!("the codec of '{name}' would store {v} as {back}"));
+                }
+            }
+            Ok(back)
+        };
+        let edge = |inner: Option<&[f32]>, last: &[f32], h: usize| {
+            if h + 1 < nh {
+                inner.map_or(f32::NAN, |v| v[h * n_pixels + pixel])
+            } else {
+                last[pixel]
+            }
+        };
+        let refuse = |why: String| {
+            ZarrError::InvalidMetadata(format!(
+                "property '{property}' as its codecs store it, pixel {pixel}: {why}"
+            ))
+        };
+        let profile = spec.profile(
+            nh,
+            stored,
+            |h| Ok(edge(data.boundary_z, data.z_max, h)),
+            |h| edge(data.boundary_m, data.m_max, h),
+            &mut buffer,
+        );
+        if let Some((_, density)) = profile.map_err(refuse)? {
+            if density.iter().any(|&d| d < 0.0 || d.is_infinite()) {
+                return Err(refuse("mass decreases with depth or is infinite".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Coordinate and support arrays, which a parameter array would overwrite, and the
+/// metadata file of the group.
+const RESERVED_ARRAYS: [&str; 8] = [
+    "y",
+    "x",
+    "horizon",
+    "z_max",
+    "m_max",
+    "boundary_m",
+    "boundary_z",
+    "zarr.json",
+];
+
 fn collect_declared_arrays(
     metadata: &SoilmotifMetadata,
-) -> Result<BTreeMap<String, bool>, ZarrError> {
+) -> Result<BTreeMap<String, &PropertyEntry>, ZarrError> {
     let mut out = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for (prop_name, entry) in &metadata.properties {
-        let (arrays, is_ilr) = match entry {
-            PropertyEntry::Scalar(spec) => (&spec.arrays, false),
-            PropertyEntry::TextureIlr(spec) => (&spec.arrays, true),
-        };
+        let arrays = entry.arrays();
         if arrays.is_empty() {
             return Err(ZarrError::InvalidMetadata(format!(
                 "property '{prop_name}' declares zero arrays"
             )));
         }
         for name in arrays {
+            if name.is_empty()
+                || RESERVED_ARRAYS.contains(&name.as_str())
+                || NodePath::new(&format!("/{name}")).is_err()
+            {
+                return Err(ZarrError::InvalidMetadata(format!(
+                    "property '{prop_name}': '{name}' cannot be the name of a parameter array"
+                )));
+            }
             if !seen.insert(name.clone()) {
                 return Err(ZarrError::InvalidMetadata(format!(
                     "duplicate parameter array '{name}' across properties"
                 )));
             }
-            out.insert(name.clone(), is_ilr);
+            out.insert(name.clone(), entry);
         }
     }
     Ok(out)

@@ -216,6 +216,20 @@ pub fn zarrs_sharding_codec(
     Ok(builder.build())
 }
 
+/// Value that a reader gets back for `value`.
+pub(crate) fn stored_value(value: f32, codec: CodecSpec) -> f32 {
+    match codec {
+        CodecSpec::Float32 => value,
+        CodecSpec::Float16 => f16::from_f32(value).to_f32(),
+        CodecSpec::BFloat16 => bf16::from_f32(value).to_f32(),
+        // `as i16` reads NaN as 0, like the codec.
+        CodecSpec::FixedScaleOffsetI16 { offset, scale } => {
+            let (offset, scale) = (offset as f32, scale as f32);
+            f32::from(((value - offset) * scale).round() as i16) / scale + offset
+        }
+    }
+}
+
 /// Encode an `f32` slice into [`ArrayBytes`] matching [`zarrs_data_type(codec)`].
 pub fn encode_f32_bytes(
     values: &[f32],

@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "soilmotif-arrow"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "soilmotif-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libm",
  "proptest",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "soilmotif-duckdb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "duckdb",
@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "soilmotif-py"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow-array",
  "arrow-data",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "soilmotif-zarr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "half",
  "serde",

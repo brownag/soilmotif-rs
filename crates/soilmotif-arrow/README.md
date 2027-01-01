@@ -15,6 +15,10 @@ The table needs these columns:
 
 Rows for each `id` must be sorted by depth. `Unweighted` fits need no more columns. `MassWeighted` fits also need `bd` and `rf` (`Float64`).
 
+## Compositions and bounded properties
+
+`transition::fit_transitions` fits sand, silt and clay, or any 2 to 16 parts, or one property between limits. Values stay possible at every depth and match the horizon averages. The table has one nullable `Float64` column per part instead of `value`. Rows that cannot be used are left out, and `TransitionBatch::to_record_batch` gives the reason for each. An optional `width_below` column sets transition widths in cm. Interval means can be weighted by depth, by fine-earth mass (`bd`, `rf`) or by mineral mass (`bd`, `rf`, `om` in percent).
+
 ## Features
 
 - `simd` (default): uses `soilmotif-simd` for compatible evaluation and stock batches. Disable default features for scalar-only evaluation.

@@ -1,6 +1,6 @@
 [package]
 name = "soilmotif-arrow"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version = "1.89"
 description = "Arrow adapter for soil horizon tables: spline fits, depth evaluations and stocks as RecordBatches"
@@ -18,7 +18,7 @@ simd = ["dep:soilmotif-simd"]
 crate-type = ["rlib"]
 
 [dependencies]
-soilmotif-core = { path = "../soilmotif-core", version = "0.1.0" }
+soilmotif-core = { path = "../soilmotif-core", version = "0.1.1" }
 soilmotif-simd = { path = "../soilmotif-simd", version = "0.1.0", optional = true }
 arrow-array = { version = "60", default-features = false, features = ["ffi"] }
 arrow-buffer = { version = "60", default-features = false }

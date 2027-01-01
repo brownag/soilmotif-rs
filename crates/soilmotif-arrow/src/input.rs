@@ -31,7 +31,7 @@ impl<'a> IdColumn<'a> {
         }
     }
 
-    fn cmp_rows(&self, a: usize, b: usize) -> Ordering {
+    pub(crate) fn cmp_rows(&self, a: usize, b: usize) -> Ordering {
         match self {
             Self::Int32(s) => s[a].cmp(&s[b]),
             Self::Int64(s) => s[a].cmp(&s[b]),
@@ -118,7 +118,7 @@ fn first_null_row(arr: &dyn Array) -> Option<usize> {
     (0..arr.len()).find(|&row| arr.is_null(row))
 }
 
-fn require_column<'a>(
+pub(crate) fn require_column<'a>(
     batch: &'a RecordBatch,
     name: &'static str,
 ) -> Result<&'a ArrayRef, ArrowAdapterError> {
@@ -141,7 +141,9 @@ fn downcast_array<'a, T: 'static>(
         })
 }
 
-fn borrow_id_column<'a>(batch: &'a RecordBatch) -> Result<IdColumn<'a>, ArrowAdapterError> {
+pub(crate) fn borrow_id_column<'a>(
+    batch: &'a RecordBatch,
+) -> Result<IdColumn<'a>, ArrowAdapterError> {
     let col = require_column(batch, "id")?;
     if let Some(row) = first_null_row(col.as_ref()) {
         return Err(ArrowAdapterError::NullValue { column: "id", row });
@@ -168,7 +170,7 @@ fn borrow_id_column<'a>(batch: &'a RecordBatch) -> Result<IdColumn<'a>, ArrowAda
     }
 }
 
-fn borrow_f64_column<'a>(
+pub(crate) fn borrow_f64_column<'a>(
     batch: &'a RecordBatch,
     name: &'static str,
 ) -> Result<&'a [f64], ArrowAdapterError> {

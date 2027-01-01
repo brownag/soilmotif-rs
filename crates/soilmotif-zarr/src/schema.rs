@@ -5,6 +5,7 @@ use soilmotif_core::fpca::BasisTableRef;
 use soilmotif_core::SplineFidelity;
 
 use crate::error::ZarrError;
+use crate::transition::TransitionSpec;
 
 /// Current `soilmotif.v1` schema version string.
 pub const SCHEMA_VERSION_V1: &str = "1.0";
@@ -45,6 +46,27 @@ impl SoilmotifMetadata {
                 "lambda must be finite and >= 0, got {}",
                 self.lambda
             )));
+        }
+        for (name, entry) in &self.properties {
+            let is_transition = matches!(entry, PropertyEntry::Transition(_));
+            if is_transition != (self.encoding == EncodingKind::PlateauTransition) {
+                return Err(ZarrError::InvalidMetadata(format!(
+                    "property '{name}' does not match encoding {:?}",
+                    self.encoding
+                )));
+            }
+            match entry {
+                PropertyEntry::Transition(spec) => spec.validate(name)?,
+                // JSON has no number for infinity or NaN.
+                PropertyEntry::Scalar(spec)
+                    if !(spec.vlow.is_finite() && spec.vhigh.is_finite()) =>
+                {
+                    return Err(ZarrError::InvalidMetadata(format!(
+                        "property '{name}': vlow and vhigh must be finite"
+                    )));
+                }
+                _ => (),
+            }
         }
         if let Some(tables) = &self.basis_tables {
             for (name, table) in tables {
@@ -87,6 +109,9 @@ impl SoilmotifMetadata {
 pub enum EncodingKind {
     PiecewiseQuadMassSpace,
     Fpca,
+    /// Plateaus and ramp fractions per horizon. `lambda` and `fidelity` have no
+    /// meaning here and are written as `0` and `unweighted`.
+    PlateauTransition,
 }
 
 /// Spline fidelity weighting mode.
@@ -119,8 +144,21 @@ impl From<FidelityKind> for SplineFidelity {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PropertyEntry {
+    Transition(TransitionSpec),
     TextureIlr(TextureIlrSpec),
     Scalar(PropertySpec),
+}
+
+impl PropertyEntry {
+    /// Names of the 3D arrays that hold this property.
+    #[must_use]
+    pub fn arrays(&self) -> &[String] {
+        match self {
+            Self::Transition(spec) => &spec.arrays,
+            Self::TextureIlr(spec) => &spec.arrays,
+            Self::Scalar(spec) => &spec.arrays,
+        }
+    }
 }
 
 /// Metadata for a scalar soil property (e.g., `"soc"`).

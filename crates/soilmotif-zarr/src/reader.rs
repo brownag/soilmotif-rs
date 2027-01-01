@@ -15,7 +15,7 @@ use zarrs::storage::ReadableStorageTraits;
 
 use crate::error::ZarrError;
 use crate::quantize::decode_f32_bytes;
-use crate::schema::{BasisTableSpec, CodecSpec, PropertyEntry, SoilmotifMetadata};
+use crate::schema::{BasisTableSpec, CodecSpec, SoilmotifMetadata};
 
 struct CachedArray<TStorage: ?Sized + ReadableStorageTraits + 'static> {
     array: Array<TStorage>,
@@ -199,11 +199,7 @@ impl<TStorage: ?Sized + ReadableStorageTraits + 'static> SoilmotifReader<TStorag
 
         let mut param_arrays = BTreeMap::new();
         for entry in metadata.properties.values() {
-            let arrays = match entry {
-                PropertyEntry::Scalar(spec) => &spec.arrays,
-                PropertyEntry::TextureIlr(spec) => &spec.arrays,
-            };
-            for name in arrays {
+            for name in entry.arrays() {
                 if param_arrays.contains_key(name) {
                     continue;
                 }
@@ -388,10 +384,6 @@ impl<TStorage: ?Sized + ReadableStorageTraits + 'static> SoilmotifReader<TStorag
         let entry = self.metadata.properties.get(property).ok_or_else(|| {
             ZarrError::InvalidMetadata(format!("unknown soilmotif property '{property}'"))
         })?;
-        let array_names = match entry {
-            PropertyEntry::Scalar(spec) => &spec.arrays,
-            PropertyEntry::TextureIlr(spec) => &spec.arrays,
-        };
 
         let nh = self.metadata.max_horizons;
         let h_range = 0..(nh as u64);
@@ -399,7 +391,7 @@ impl<TStorage: ?Sized + ReadableStorageTraits + 'static> SoilmotifReader<TStorag
         let nx = x_range.end.saturating_sub(x_range.start) as usize;
 
         let mut arrays = BTreeMap::new();
-        for name in array_names {
+        for name in entry.arrays() {
             let data =
                 self.read_array_tile(name, h_range.clone(), y_range.clone(), x_range.clone())?;
             arrays.insert(name.clone(), data);

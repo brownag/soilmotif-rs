@@ -4,6 +4,7 @@
 pub mod ffi;
 pub mod input;
 pub mod output;
+pub mod transition;
 
 use std::fmt;
 

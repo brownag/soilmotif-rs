@@ -18,3 +18,5 @@ Only decisions that are costly to reverse. Each record states the decision and i
 | [0012](0012-uncertainty-bayesian-ownership-boundary.md) | Uncertainty, Bootstrap, and Bayesian Ownership Boundary and G42 Draw Contract | Accepted | 2026-12-27 | - | - |
 | [0013](0013-physical-depth-functions.md) | Physical Depth Functions Are the Base; Normalization Is a Separate Step | Proposed | 2026-12-30 | - | - |
 | [0014](0014-host-packages-depend-on-released-core-crates.md) | Host Packages Depend on Released Core Crates and Own Their Binding Crate | Accepted | 2026-12-31 | 0008 | - |
+| [0015](0015-plateau-transition-profiles.md) | Bounded and Compositional Properties Use Plateau-and-Transition Profiles | Accepted | 2026-12-31 | - | - |
+| [0016](0016-plateau-transition-store-encoding.md) | Transition Profiles Are Stored as Plateaus and Ramp Fractions in soilmotif.v1 | Accepted | 2026-12-31 | - | - |

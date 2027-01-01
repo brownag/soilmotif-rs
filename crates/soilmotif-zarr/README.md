@@ -9,7 +9,7 @@ Zarr v3 storage adapter for [`soilmotif-core`](../soilmotif-core), implementing 
 A `soilmotif.v1` store is a Zarr v3 root Group (`/`) with mandatory inline `consolidated_metadata` in root `zarr.json` and a `soilmotif` metadata object under group `attributes`:
 
 - **Group attribute (`attributes.soilmotif`, `schema_version = "1.0"`):**
-  - `encoding`: `"piecewise_quad_mass_space"` or `"fpca"` (`EncodingKind`).
+  - `encoding`: `"piecewise_quad_mass_space"`, `"fpca"` or `"plateau_transition"` (`EncodingKind`).
   - `coordinate_space`, `max_horizons` (`H >= 1`), `padding_rule`, `lambda`, `fidelity` (`"unweighted"` or `"mass_weighted"`).
   - `properties`: map of scalar (`PropertySpec`: `units`, `vlow`, `vhigh`, `arrays`) and 3-part compositional ILR (`TextureIlrSpec`: `simplex`, `basis`, `arrays`) entries.
   - `basis_tables`: `null` for `piecewise_quad_mass_space`; for `fpca`, a map of `BasisTableSpec` (`z_grid`, row-major `K x G` `phi` and `Phi` antiderivative tables) cached once by readers.
@@ -26,6 +26,16 @@ A `soilmotif.v1` store is a Zarr v3 root Group (`/`) with mandatory inline `cons
 - **3D SoA parameter arrays** (all names declared in `properties[*].arrays`; sharded):
   - Shape `(H, ny, nx)` with `dimension_names = ["horizon", "y", "x"]` (e.g. `soc_c0`, `soc_c1`, `soc_c2`, `ilr1_c0..ilr2_c2`).
   - Placing `horizon` outermost keeps each `(ny, nx)` horizon plane contiguous in memory so `PropertyTile::horizon_slice` borrows `&[f32]` directly without a transpose.
+
+### `plateau_transition` Properties
+
+Each entry in `properties` is a `TransitionSpec`:
+
+- `units`, `parts`, `scale` (`"original"` or `"log_ratio"`), `width_source` (`"assumed"`, `"estimated"` or `"observed"`), and `replacement` (the value that replaced zeros, per part, or `null`).
+- `domain`: `{"kind": "composition", "total": 100.0}` or `{"kind": "bounded", "low": 0.0, "high": 100.0}`.
+- `arrays`: one plateau array per part in original units, then the ramp fractions at the top and at the bottom of each horizon. All are `(H, ny, nx)` and `Float32` unless a codec is set for the array.
+
+`boundary_z` is required when `H > 1`. NaN plateaus mark horizons without data. Pad `boundary_z` with `z_max`: missing or decreasing depths are refused beside data. Readers rescale parts to the total, because a narrow codec rounds them; a sum more than 1 % off is an error. The writer checks each profile as its codecs would store it, and refuses the store before it writes anything if the reader could not use one. `lambda` and `fidelity` have no meaning here; write `0` and `"unweighted"`. `TransitionSpec::pixel` returns a pixel as a `soilmotif_core::transition::TransitionRef`, for point values and interval means. Round query depths to `f32`, as they are stored.
 
 ## Sharding, Caching, and Codec Defaults
 

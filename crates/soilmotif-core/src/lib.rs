@@ -51,6 +51,12 @@ pub mod shape_splines;
 /// Orthonormal three-part Helmert isometric log-ratio transform and its softmax inverse.
 pub mod ilr;
 
+/// Input rules for compositions of any number of parts.
+pub mod composition;
+
+/// Plateau-and-transition profiles for bounded and compositional properties.
+pub mod transition;
+
 /// Physical depth functions (constant, linear, exponential, Gaussian): point values, interval means and integrals.
 pub mod depth_function;
 

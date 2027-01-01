@@ -1,0 +1,257 @@
+# name: tests/sql/transition.test
+# group: [soilmotif]
+#
+# Stores come from tests/support/transition. They hold the profiles in PROFILES, fitted
+# in Rust, so the scan must agree with fits made in SQL, within float32 storage.
+
+statement ok
+CREATE MACRO near(a, b, tol) AS (a IS NULL AND b IS NULL) OR (a IS NOT NULL AND b IS NOT NULL AND abs(a - b) <= tol)
+
+statement ok
+CREATE TABLE soil AS SELECT [0, 20, 50] AS tops, [20, 50, 100] AS bottoms, [60, 35, 80] AS sand, [30, 30, 15] AS silt, [10, 35, 5] AS clay
+
+# ---- fit ----
+
+# Each horizon keeps its average, on both scales.
+query II
+SELECT s, bool_and(near(m[p], v[p][h], 1e-8)) FROM (SELECT s, h, p, [sand, silt, clay] AS v, sm_transition_mean(sm_fit_transition(tops, bottoms, [sand, silt, clay], s, 0.5), tops[h], bottoms[h]) AS m FROM soil, unnest(['original', 'log_ratio']) a(s), range(1, 4) b(h), range(1, 4) c(p)) GROUP BY s ORDER BY s
+----
+log_ratio	True
+original	True
+
+# Parts sum to 100 at every depth, and stay inside 0 to 100.
+query II
+SELECT count(*), bool_and(abs(list_sum(v) - 100) < 1e-9 AND list_min(v) >= 0) FROM (SELECT sm_transition_at(sm_fit_transition(tops, bottoms, [sand, silt, clay], s, 0.5), z / 10.0) AS v FROM soil, unnest(['original', 'log_ratio']) a(s), range(0, 1001) b(z))
+----
+2002	True
+
+# Width 0 gives steps, and width 0.5 is the default.
+query III
+SELECT sm_transition_at(sm_fit_transition(tops, bottoms, [clay], 'original', 0.0), 19.9)[1], sm_transition_at(sm_fit_transition(tops, bottoms, [clay], 'original', 0.0), 20.1)[1], sm_fit_transition(tops, bottoms, [clay]) = sm_fit_transition(tops, bottoms, [clay], 'original', 0.5) FROM soil
+----
+10.0	35.0	True
+
+# Widths in cm replace the relative width; NULL keeps it.
+query II
+SELECT near(f.lower[1] * 20 + f.upper[2] * 30, 4, 1e-9), f.lower[2] = g.lower[2] FROM (SELECT sm_fit_transition(tops, bottoms, [clay], 'original', 0.5, [4, NULL, NULL], [], 0, 100) AS f, sm_fit_transition(tops, bottoms, [clay]) AS g FROM soil)
+----
+True	True
+
+# One part takes any limits.
+query I
+SELECT near(sm_transition_mean(sm_fit_transition([0, 20], [20, 50], [[4.5, 7.25]], 'log_ratio', 0.5, [], [], 0, 14), 20, 50)[1], 7.25, 1e-8)
+----
+True
+
+# Horizons that cannot be used are left out, with the reason.
+query IIII
+SELECT f.status, f.plateau[1][2], f.upper[2], f.top FROM (SELECT sm_fit_transition([0, 10, 20, 30, 40], [10, 20, 30, 40, 50], [[60, NULL, 50, -1, 60], [40, 40, 20, 101, 40]]) AS f)
+----
+['usable', 'missing', 'sum_out_of_range', 'negative', 'usable']	NULL	NULL	[0.0, 10.0, 20.0, 30.0, 40.0]
+
+query I
+SELECT f.status[2] FROM (SELECT sm_fit_transition([0, 10], [10, 20], [[5, 15]], 'original', 0.5, [], [], 0, 14) AS f)
+----
+outside_limits
+
+# A part that holds the whole sum is usable, also when the sum is not 100.
+query II
+SELECT f.status, sm_transition_at(f, 5) FROM (SELECT sm_fit_transition([0, 10], [10, 30], [[98.7, 60], [0, 30], [0, 10]]) AS f)
+----
+['usable', 'usable']	[100.0, 0.0, 0.0]
+
+# Fields of a NULL fit are NULL, in every vector of a large table.
+statement ok
+CREATE TABLE some_fits AS SELECT i, sm_fit_transition(CASE WHEN i % 3 > 0 THEN [0.0, 10.0] END, [10.0, 30.0], [[60.0, 40.0], [40.0, 60.0]]) AS f FROM range(60000) r(i)
+
+query IIIIIII
+SELECT count(*), count(f), count(f.low), count(f.high), count(f.scale), count(f.top), count(*) FILTER (WHERE f.scale LIKE 'orig%') FROM some_fits
+----
+60000	40000	40000	40000	40000	40000	40000
+
+query I
+SELECT count(sm_transition_at(f, 12)) FROM (SELECT i, f FROM some_fits ORDER BY f.scale, i DESC)
+----
+40000
+
+# Plateaus that were rounded in SQL no longer sum to the total.
+statement error
+SELECT sm_transition_at({'top': [0.0], 'bottom': [10.0], 'plateau': [[33.33], [33.33], [33.33]], 'upper': [0.0], 'lower': [0.0], 'overshoot': [0.0], 'status': ['usable'], 'low': 0.0, 'high': 100.0, 'scale': 'original'}, 5)
+----
+the parts do not sum to the total
+
+# No value where the profile does not cover the depth.
+query IIIII
+SELECT sm_transition_at(f, 15), sm_transition_at(f, 60), sm_transition_mean(f, 5, 15), sm_transition_mean(f, 0, 60), sm_transition_at(f, 5) IS NULL FROM (SELECT sm_fit_transition([0, 10, 20], [10, 20, 50], [[5, NULL, 7]]) AS f)
+----
+NULL	NULL	NULL	NULL	False
+
+query I
+SELECT sm_transition_at(sm_fit_transition([0], [10], [[NULL]]), 5)
+----
+NULL
+
+# ---- zeros ----
+
+statement error
+SELECT sm_fit_transition([0, 10, 20], [10, 20, 30], [[60, 70, 80], [40, 30, 20], [0, 0, 0]], 'log_ratio', 0.5)
+----
+soilmotif: sm_fit_transition: horizon 1, part 3
+Give a replacement value
+
+query I
+SELECT list_min(sm_transition_at(sm_fit_transition([0, 10, 20], [10, 20, 30], [[60, 70, 80], [40, 25, 20], [0, 5, 0]], 'log_ratio', 0.5, [], [0.05], 0, 100), 5)) > 0
+----
+True
+
+query III
+SELECT sm_reporting_step([1.0, NULL, 2.5]), sm_reporting_step([10, 25]), sm_reporting_step([]::DOUBLE[])
+----
+0.1	1.0	NULL
+
+# ---- weights ----
+
+# (10 * 10 cm * 1 + 30 * 10 cm * 3) / 40 with steps
+query II
+SELECT near(sm_transition_mean(f, 0, 20, [1, 3])[1], 25, 1e-9), near(sm_transition_mean(f, 0, 20)[1], 20, 1e-9) FROM (SELECT sm_fit_transition([0, 10], [10, 20], [[10, 30]], 'original', 0) AS f)
+----
+True	True
+
+query II
+SELECT sm_transition_mean(f, 0, 20, [1, NULL]), sm_transition_mean(f, 0, 10, [1, NULL]) FROM (SELECT sm_fit_transition([0, 10], [10, 20], [[10, 30]], 'original', 0) AS f)
+----
+NULL	[10.0]
+
+# ---- NULL arguments, stored fits and errors ----
+
+query IIII
+SELECT sm_fit_transition(NULL, [10], [[1]]), sm_fit_transition([0], [10], [[1]], NULL, 0.5), sm_transition_at(NULL, 5), sm_transition_mean(sm_fit_transition([0], [10], [[1]]), 0, NULL)
+----
+NULL	NULL	NULL	NULL
+
+# More rows than one vector, with NULL rows and other lengths between them.
+statement ok
+CREATE TABLE fits AS SELECT i, CASE WHEN i % 7 = 0 THEN NULL WHEN i % 2 = 0 THEN sm_fit_transition([0, 10], [10, 30], [[i % 50, 50], [100 - i % 50, 50]]) ELSE sm_fit_transition([0, 5, 30], [5, 30, 90], [[1 + i % 20, NULL, 3]]) END AS f FROM range(10000) t(i)
+
+query III
+SELECT count(*), count(f), bool_and(CASE WHEN i % 7 = 0 THEN f IS NULL WHEN i % 2 = 0 THEN near(sm_transition_mean(f, 0, 10)[1], i % 50, 1e-9) AND near(sm_transition_mean(f, 0, 10)[2], 100 - i % 50, 1e-9) ELSE near(sm_transition_at(f, 2)[1], 1 + i % 20, 1e-9) AND f.status[2] = 'missing' END) FROM fits
+----
+10000	8571	True
+
+query I
+SELECT bool_and(near(sm_transition_mean(f, 0, 10)[1], i % 50, 1e-9)) FROM fits WHERE i % 2 = 0 AND i % 7 = 3
+----
+True
+
+statement error
+SELECT sm_fit_transition([0, 10], [10], [[1]])
+----
+list lengths differ
+
+statement error
+SELECT sm_fit_transition([0, 5], [10, 20], [[1, 2]])
+----
+horizon 2 has no thickness or overlaps the one above
+
+statement error
+SELECT sm_fit_transition([0], [10], [[1]], 'cubic', 0.5)
+----
+unknown scale 'cubic' (original|log_ratio)
+
+statement error
+SELECT sm_fit_transition([0], [10], [[1], [99]], 'original', 0.5, [], [], 5, 100)
+----
+low must be 0 for two or more parts
+
+statement error
+SELECT sm_fit_transition([0], [10], [[1]], 'original', 0.5, [], [-1], 0, 100)
+----
+replacement must be positive and inside the limits
+
+statement error
+SELECT sm_transition_mean(sm_fit_transition([0], [10], [[1]]), 0, 10, [1, 2])
+----
+density needs one value per horizon
+
+# ---- scan ----
+
+statement ok
+CREATE TABLE expected AS SELECT y, x, density, s, sm_fit_transition(tops, bottoms, [sand, silt, clay], s, 0.5) AS f FROM (SELECT y, x, list(top ORDER BY horizon) AS tops, list(bottom ORDER BY horizon) AS bottoms, list(density ORDER BY horizon) AS density, list(sand ORDER BY horizon) AS sand, list(silt ORDER BY horizon) AS silt, list(clay ORDER BY horizon) AS clay FROM read_csv('${PROFILES}') GROUP BY y, x), unnest(['original', 'log_ratio']) a(s)
+
+query IIIIII
+DESCRIBE SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+y	DOUBLE	YES	NULL	NULL	NULL
+x	DOUBLE	YES	NULL	NULL	NULL
+sand	DOUBLE	YES	NULL	NULL	NULL
+silt	DOUBLE	YES	NULL	NULL	NULL
+clay	DOUBLE	YES	NULL	NULL	NULL
+
+query III
+SELECT count(*), count(*) FILTER (WHERE t.clay IS NULL), bool_and(near(t.sand, v[1], 1e-3) AND near(t.silt, v[2], 1e-3) AND near(t.clay, v[3], 1e-3)) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119) t JOIN (SELECT y, x, sm_transition_at(f, 25) AS v FROM expected WHERE s = 'original') e ON t.y = e.y AND t.x = e.x
+----
+2000	2	True
+
+query III
+SELECT count(*), count(*) FILTER (WHERE t.clay IS NULL), bool_and(near(t.sand, v[1], 1e-3) AND near(t.silt, v[2], 1e-3) AND near(t.clay, v[3], 1e-3)) FROM read_soilmotif_transition('${LOG_RATIO}', property := 'texture', z_a := 5, z_b := 100, y_min := 44, y_max := 45, x_min := -120, x_max := -119) t JOIN (SELECT y, x, sm_transition_mean(f, 5, 100) AS v FROM expected WHERE s = 'log_ratio') e ON t.y = e.y AND t.x = e.x
+----
+2000	2	True
+
+query III
+SELECT count(*), count(*) FILTER (WHERE t.clay IS NULL), bool_and(near(t.sand, v[1], 1e-3) AND near(t.silt, v[2], 1e-3) AND near(t.clay, v[3], 1e-3)) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 100, weighting := 'fine_earth', y_min := 44, y_max := 45, x_min := -120, x_max := -119) t JOIN (SELECT y, x, sm_transition_mean(f, 0, 100, density) AS v FROM expected WHERE s = 'original') e ON t.y = e.y AND t.x = e.x
+----
+2000	2	True
+
+# An interval can end at the bottom of the profile, which is stored as float32.
+query I
+SELECT count(clay) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_a := 100, z_b := 152.4, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+1999
+
+# The horizon left out is missing only at its own depths.
+query II
+SELECT count(*), count(clay) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 2, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+2000	1999
+
+# Only tiles in the bbox are read.
+query I
+SELECT count(clay) FROM read_soilmotif_transition('${DENIED}', property := 'texture', z := 25, y_min := 44.9, y_max := 44.94, x_min := -119.9, x_max := -119.8)
+----
+55
+
+statement error
+SELECT count(clay) FROM read_soilmotif_transition('${DENIED}', property := 'texture', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+soilmotif: read_soilmotif_transition: 
+denied
+
+query I
+SELECT count(*) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 25, y_min := 10, y_max := 11, x_min := -120, x_max := -119)
+----
+0
+
+statement error
+SELECT * FROM read_soilmotif_transition('${NO_MASS}', property := 'texture', z_b := 30, weighting := 'fine_earth', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+store lacks boundary_m, needed for weighting by mass
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'ph', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+unknown property 'ph' (store holds texture)
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+give a depth z, or an interval z_a and z_b
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 25)
+----
+soilmotif: read_soilmotif_transition: missing required parameter y_min
+
+statement error
+SELECT * FROM read_soilmotif_zarr('${ORIGINAL}', property := 'texture', m_b := 30, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+only encoding piecewise_quad_mass_space is supported

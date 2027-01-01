@@ -20,6 +20,8 @@ Rust 1.81 or later.
 | `shape_curves` | Value evaluators for the parametric shape families |
 | `shape_splines` | Monotone and restricted cubic spline depth shapes and their derivatives |
 | `ilr` | Three-part Helmert isometric log-ratio transform and its inverse |
+| `composition` | Checks and closure for compositions of any number of parts, including zero parts |
+| `transition` | Plateau-and-transition profiles for bounded and compositional properties: fitting, evaluation and weighted interval means |
 | `depth_function` | Depth functions in property units: evaluation, interval mean and integral, parameter gradients |
 | `fpca` | Definite integrals from tabulated fPCA basis antiderivatives |
 
