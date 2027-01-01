@@ -60,22 +60,22 @@ pub struct Row {
     pub vals: Option<[f64; 3]>,
 }
 
-/// Contiguous index range of `coords` inside `[lo, hi]`, restricted to `window`.
-fn axis_range(
+/// Index ranges of `coords` inside `[lo, hi]`, restricted to `window`. Sorted
+/// coordinates give at most one.
+fn axis_ranges(
     coords: &[f64],
     window: std::ops::Range<usize>,
     lo: f64,
     hi: f64,
-) -> Option<std::ops::Range<usize>> {
-    let mut first = None;
-    let mut last = 0;
-    for i in window {
-        if coords[i] >= lo && coords[i] <= hi {
-            first.get_or_insert(i);
-            last = i;
+) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for i in window.filter(|&i| coords[i] >= lo && coords[i] <= hi) {
+        match out.last_mut() {
+            Some(last) if last.end == i => last.end += 1,
+            _ => out.push(i..i + 1),
         }
     }
-    first.map(|f| f..last + 1)
+    out
 }
 
 /// Validate the store against the contract and list the tiles that intersect the bbox.
@@ -123,18 +123,18 @@ pub(crate) fn tiles<S: ?Sized + ReadableStorageTraits + 'static>(
     let (ch_y, ch_x) = (shape[0] as usize, shape[1] as usize);
     let (ny, nx) = r.shape_yx();
     let mut tiles = Vec::new();
-    for y0 in (0..ny).step_by(ch_y) {
-        let Some(yr) = axis_range(r.y(), y0..(y0 + ch_y).min(ny), p.y_min, p.y_max) else {
-            continue;
-        };
-        for x0 in (0..nx).step_by(ch_x) {
-            if let Some(xr) = axis_range(r.x(), x0..(x0 + ch_x).min(nx), p.x_min, p.x_max) {
-                tiles.push(Tile {
-                    y: yr.clone(),
-                    x: xr,
-                });
-            }
-        }
+    let axis = |coords: &[f64], n: usize, step: usize, lo: f64, hi: f64| {
+        (0..n)
+            .step_by(step)
+            .flat_map(|i| axis_ranges(coords, i..(i + step).min(n), lo, hi))
+            .collect::<Vec<_>>()
+    };
+    let x_ranges = axis(r.x(), nx, ch_x, p.x_min, p.x_max);
+    for y in axis(r.y(), ny, ch_y, p.y_min, p.y_max) {
+        tiles.extend(x_ranges.iter().map(|x| Tile {
+            y: y.clone(),
+            x: x.clone(),
+        }));
     }
     Ok(tiles)
 }
@@ -907,6 +907,15 @@ mod tests {
         bz: [6.5, 8.25, 20.0, 20.0],
         segs: [COEFFS; 4],
     };
+
+    #[test]
+    fn only_coordinates_in_the_bbox_are_read() {
+        assert_eq!(axis_ranges(&[3.0, 2.0, 1.0, 0.0], 0..4, 1.0, 2.0), [1..3]);
+        // Unsorted coordinates do not bring in the pixels between two matches.
+        assert_eq!(axis_ranges(&[0.0, 10.0, 1.0], 0..3, 0.0, 1.0), [0..1, 2..3]);
+        assert_eq!(axis_ranges(&[0.0, 1.0, 2.0], 1..3, 0.0, 1.0), [1..2]);
+        assert!(axis_ranges(&[f64::NAN, 5.0], 0..2, 0.0, 1.0).is_empty());
+    }
 
     fn params(depth: bool, a: f64, b: f64) -> Params {
         Params {

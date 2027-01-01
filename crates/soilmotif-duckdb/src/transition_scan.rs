@@ -55,6 +55,20 @@ pub(crate) struct Query {
     want: Want,
 }
 
+/// `y`, `x`, then the parts. SQL does not tell `Clay` from `clay`.
+fn column_names(parts: &[String]) -> Result<Vec<&str>, BoxErr> {
+    let mut names = vec!["y", "x"];
+    for part in parts {
+        if names.iter().any(|n| n.eq_ignore_ascii_case(part)) {
+            return Err(err(format!(
+                "two result columns would have the name '{part}'"
+            )));
+        }
+        names.push(part);
+    }
+    Ok(names)
+}
+
 /// Rows of one tile as `[y, x, part, ...]`, one after the other.
 pub(crate) fn rows<S: ?Sized + ReadableStorageTraits + 'static>(
     r: &SoilmotifReader<S>,
@@ -109,7 +123,7 @@ mod vtab {
     use duckdb::vtab::{BindInfo, InitInfo, TableFunctionInfo, VTab};
     use soilmotif_zarr::{EncodingKind, PropertyEntry};
 
-    use super::{err, Query, Want, F};
+    use super::{column_names, err, Query, Want, F};
     use crate::zarr_scan::vtab::{f64_param, str_param};
     use crate::zarr_scan::{BoxErr, Params, Source, Tile};
 
@@ -180,10 +194,7 @@ mod vtab {
             return Err(err("store lacks boundary_m, needed for weighting by mass"));
         }
         let spec = spec.clone();
-        for name in ["y", "x"]
-            .into_iter()
-            .chain(spec.parts.iter().map(String::as_str))
-        {
+        for name in column_names(&spec.parts)? {
             b.add_result_column(name, LogicalTypeId::Double.into());
         }
         Ok(Bind {
@@ -303,10 +314,10 @@ mod tests {
                 property: "om".into(),
                 a: 0.0,
                 b: 0.0,
-                y_min: 0.0,
-                y_max: 0.0,
-                x_min: 0.0,
-                x_max: 1.0,
+                y_min: 45.0,
+                y_max: 45.0,
+                x_min: -120.0,
+                x_max: -119.0,
             },
             spec: TransitionSpec {
                 units: "percent".into(),
@@ -336,6 +347,19 @@ mod tests {
             assert!(rows[3..5] == [45.0, -119.0] && rows[5].is_nan());
         }
         assert!(rows_for(Want::At(152.5))[2].is_nan());
+    }
+
+    #[test]
+    fn result_columns_have_different_names() {
+        let names = |parts: [&str; 2]| {
+            let parts = parts.map(String::from);
+            column_names(&parts)
+                .map(|n| n.join(","))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(names(["sand", "clay"]).unwrap(), "y,x,sand,clay");
+        assert!(names(["sand", "Y"]).unwrap_err().contains("'Y'"));
+        assert!(names(["sand", "Sand"]).is_err());
     }
 
     #[test]

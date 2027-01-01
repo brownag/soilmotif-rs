@@ -82,7 +82,6 @@ mod profile {
                 horizon(k)
             ),
             InvalidDimensions => format!("{} horizons are more than supported", used.len()),
-            InvalidWidth => "width must be from 0 to 1, and widths in cm not negative".into(),
             NonFiniteInput { horizon: k } => format!("horizon {} has a non-finite depth", horizon(k)),
             NotConverged => {
                 "the log-ratio fit did not reach the averages; use a narrower width or scale 'original'"
@@ -107,6 +106,10 @@ mod profile {
         }
         if !o.width_below.is_empty() && o.width_below.len() != n {
             return Err("width_below needs one value per horizon".into());
+        }
+        let bad_cm = |w: &f64| *w < 0.0 || w.is_infinite();
+        if !(0.0..=1.0).contains(&o.width) || o.width_below.iter().flatten().any(bad_cm) {
+            return Err("width must be from 0 to 1, and widths in cm not negative".into());
         }
         let (domain, scale) = (domain(d, o.low, o.high)?, scale(o.scale)?);
         let replacement = match o.replacement {
@@ -669,6 +672,31 @@ mod tests {
         assert_eq!(f.plateau[0], [Some(60.0), None, None, Some(100.0)]);
         assert_eq!(f.upper, [Some(0.0), None, None, Some(0.0)]);
         assert_eq!(f.top[1], Some(10.0));
+    }
+
+    #[test]
+    fn settings_are_checked_when_no_horizon_is_usable() {
+        for (width, below, ok) in [
+            (0.5, [Some(4.0), None], true),
+            (1.5, [None, None], false),
+            (f64::NAN, [None, None], false),
+            (0.5, [Some(-1.0), None], false),
+            (0.5, [None, Some(f64::INFINITY)], false),
+        ] {
+            for value in [None, Some(5.0)] {
+                let settings = Settings {
+                    scale: "original",
+                    width,
+                    width_below: &below,
+                    replacement: &[],
+                    low: 0.0,
+                    high: 100.0,
+                };
+                let parts = [vec![value, None]];
+                let f = fit_profile(vec![0.0, 10.0], vec![10.0, 20.0], &parts, &settings);
+                assert_eq!(f.is_ok(), ok, "{width} {below:?} {value:?}");
+            }
+        }
     }
 
     #[test]
