@@ -281,13 +281,25 @@ pub fn evaluate(
     }
 }
 
+/// `z`, moved onto the fitted extent if it is inside after rounding to `f32`.
+///
+/// The fit holds its edges as `f32`, so an exact profile bottom such as 152.4 cm
+/// can be just below the one in the fit.
+pub(crate) fn within_extent(z: f64, bounds: &[f32]) -> Option<f64> {
+    let (lo, hi) = (bounds[0], bounds[bounds.len() - 1]);
+    (lo..=hi)
+        .contains(&(z as f32))
+        .then(|| z.clamp(f64::from(lo), f64::from(hi)))
+}
+
 /// Analytical mean of a fitted spline over the closed interval
 /// `[z_top, z_bottom]`.
 ///
 /// Integrates each overlapping quadratic segment exactly and divides by the
 /// interval width. Returns `f64::NAN` when the interval is non-finite, empty or
 /// reversed, or is not fully inside the fitted extent
-/// `[bounds[0], bounds[segments.len()]]`.
+/// `[bounds[0], bounds[segments.len()]]`. An end that is equal to an edge of the
+/// extent as `f32` counts as that edge.
 pub fn interval_mean(
     segments: &[QuadCoeffs],
     bounds: &[f32],
@@ -311,14 +323,13 @@ pub fn interval_mean(
     {
         return Err(NonFiniteInput);
     }
-    let lo = f64::from(bounds[0]);
-    let hi = f64::from(bounds[segments.len()]);
-    if !z_top.is_finite()
-        || !z_bottom.is_finite()
-        || z_top >= z_bottom
-        || z_top < lo
-        || z_bottom > hi
-    {
+    let (Some(z_top), Some(z_bottom)) = (
+        within_extent(z_top, bounds),
+        within_extent(z_bottom, bounds),
+    ) else {
+        return Ok(f64::NAN);
+    };
+    if z_top >= z_bottom {
         return Ok(f64::NAN);
     }
 

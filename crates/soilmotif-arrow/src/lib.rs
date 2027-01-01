@@ -59,7 +59,7 @@ impl ArrowAdapterError {
                 "group_offsets must have length n_profiles + 1 (>= 2)".into()
             }
             CsrErrorKind::ColumnLengthMismatch => {
-                "top, bottom and value must have equal length".into()
+                "top, bottom, value (and density, if given) must have equal length".into()
             }
             CsrErrorKind::BdLengthMismatch => "bd must have the same length as value".into(),
             CsrErrorKind::RfLengthMismatch => "rf must have the same length as value".into(),
@@ -92,9 +92,10 @@ impl ArrowAdapterError {
             CsrErrorKind::MissingMassColumns => {
                 format!("profile {}: mass_weighted needs bd and rf", err.profile)
             }
-            CsrErrorKind::InconsistentFit => {
-                "inconsistent fit: segment offsets, coefficients and bounds disagree".into()
-            }
+            CsrErrorKind::InconsistentFit => format!(
+                "profile {}: inconsistent fit: segment offsets, coefficients, bounds or horizons disagree",
+                err.profile
+            ),
             CsrErrorKind::NonContiguousStockProfile => format!(
                 "profile {}: horizons must be contiguous and start at depth 0 for stock",
                 err.profile

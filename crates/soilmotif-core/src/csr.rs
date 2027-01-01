@@ -10,7 +10,7 @@ use crate::integrate::{stock_mass_space, IntegrationError};
 use crate::mapping::{depth_to_mass, horizon_mass, MappingError};
 use crate::spline::{
     evaluate, fit_equal_area_quad_gapped, fit_equal_area_quad_gapped_with_weights, interval_mean,
-    SoilMotifError,
+    within_extent, SoilMotifError,
 };
 use crate::{ClampPolicy, QuadCoeffs, SplineFidelity};
 
@@ -324,17 +324,6 @@ pub fn fit_csr(
     Ok(seg_cursor)
 }
 
-/// `z`, moved onto the fitted extent if it is inside after rounding to `f32`.
-///
-/// The fit holds its edges as `f32`, so an exact profile bottom such as 152.4 cm
-/// can be just below the one in the fit.
-fn within_extent(z: f64, bounds: &[f32]) -> Option<f64> {
-    let (lo, hi) = (bounds[0], bounds[bounds.len() - 1]);
-    (lo..=hi)
-        .contains(&(z as f32))
-        .then(|| z.clamp(f64::from(lo), f64::from(hi)))
-}
-
 fn eval_one(
     segs: &[QuadCoeffs],
     bounds: &[f32],
@@ -462,9 +451,8 @@ pub fn interval_mean_csr(
         let (s, b) = fit.profile(i);
         let row = i * intervals.len();
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
-            let [from, to] = [z_top, z_bottom].map(|z| within_extent(z, b).unwrap_or(z));
-            out[row + j] =
-                interval_mean(s, b, from, to).map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+            out[row + j] = interval_mean(s, b, z_top, z_bottom)
+                .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
         }
     }
     Ok(())
@@ -483,6 +471,10 @@ pub fn interval_mean_csr(
 /// An interval that horizons do not fully cover, that touches a horizon with a NaN
 /// density, or that has no mass yields `f64::NAN`. A gap between horizons has no
 /// known mass, so intervals across it yield `f64::NAN` as well.
+///
+/// A negative or infinite density, or a `csr` with other horizon edges than `fit`, is
+/// an error, and `out` is left untouched. A fit does not record which segments are
+/// gaps, so a `csr` with a horizon in place of a gap is not refused.
 pub fn weighted_interval_mean_csr(
     fit: &FitRef<'_>,
     csr: &CsrRef<'_>,
@@ -507,13 +499,29 @@ pub fn weighted_interval_mean_csr(
     }
 
     for i in 0..n_profiles {
-        let r = csr.range(i);
-        if density[r.clone()]
-            .iter()
-            .any(|&d| d < 0.0 || d.is_infinite())
-        {
+        let (r, (_, b)) = (csr.range(i), fit.profile(i));
+        // The bounds of the fit are the edges in order, with shared edges once.
+        let mut seen = 0;
+        for z in r.clone().flat_map(|k| [csr.top[k], csr.bottom[k]]) {
+            let z = z as f32;
+            if seen > 0 && b[seen - 1] == z {
+                continue;
+            }
+            if b.get(seen) != Some(&z) {
+                return Err(err(CsrErrorKind::InconsistentFit, i));
+            }
+            seen += 1;
+        }
+        if seen != b.len() {
+            return Err(err(CsrErrorKind::InconsistentFit, i));
+        }
+        if density[r].iter().any(|&d| d < 0.0 || d.is_infinite()) {
             return Err(err(CsrErrorKind::Mapping(MappingError::InvalidMass), i));
         }
+    }
+
+    for i in 0..n_profiles {
+        let r = csr.range(i);
         let (s, b) = fit.profile(i);
         let row = i * intervals.len();
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {

@@ -201,17 +201,12 @@ pub enum Weighting {
     Mineral,
 }
 
-/// Column values, with NaN for nulls.
-fn nullable_f64(batch: &RecordBatch, name: &'static str) -> Result<Vec<f64>, ArrowAdapterError> {
-    let col = require_column(batch, name)?;
-    let arr = downcast_array::<Float64Array>(col, name, "Float64")?;
-    Ok(arr.iter().map(|v| v.unwrap_or(f64::NAN)).collect())
-}
-
 /// Mass per cm of each row for `weighting`, or `None` for [`Weighting::Depth`].
 ///
 /// Reads the nullable `Float64` columns `bd` (g/cm³) and `rf` (0-1), and for
 /// [`Weighting::Mineral`] `om` (percent). Rows that lack one of them get NaN.
+/// [`horizons_to_csr`] refuses nulls in `bd` and `rf`, so for its fits only `om` can
+/// be null.
 pub fn horizon_density(
     batch: &RecordBatch,
     weighting: Weighting,
@@ -220,7 +215,8 @@ pub fn horizon_density(
         return Ok(None);
     }
     let read = |name: &'static str, high: f64| {
-        let v = nullable_f64(batch, name)?;
+        let col = downcast_array::<Float64Array>(require_column(batch, name)?, name, "Float64")?;
+        let v: Vec<f64> = col.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
         match v.iter().position(|&v| v < 0.0 || v > high) {
             Some(row) => {
                 let ids = borrow_id_column(batch)?;

@@ -130,11 +130,8 @@ mod simd {
                 for (lane, &(top, bottom)) in extents[..count].iter().enumerate() {
                     // Like `csr::eval_csr`: the bounds are f32, so compare as f32.
                     in_domain[lane] = (top..=bottom).contains(&(depth as f32));
-                    coordinates[lane] = if in_domain[lane] {
-                        depth.clamp(f64::from(top), f64::from(bottom))
-                    } else {
-                        f64::from(top)
-                    };
+                    // Not `clamp`, which keeps NaN.
+                    coordinates[lane] = depth.max(f64::from(top)).min(f64::from(bottom));
                 }
                 if spline::eval_batch_unfused(&soa, &coordinates[..count], &mut values[..count])
                     .is_err()

@@ -306,6 +306,7 @@ fn eval_batch<'py>(
 /// `weighting` is `"depth"`, `"fine_earth"` (needs `bd` and `rf`; for organic
 /// matter) or `"mineral"` (also needs `om` in percent; for sand, silt and clay).
 /// Intervals across a gap, or that touch a horizon without `om`, then give NaN.
+/// A null `bd` or `rf` is an error.
 ///
 /// `mass_weighted` is a different setting. It changes only how much each horizon
 /// resists smoothing in the fit, and does not weight the mean.

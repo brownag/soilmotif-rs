@@ -265,4 +265,9 @@ fn names_the_profile_of_a_mass_out_of_range() {
     };
     assert_eq!(source.profile, 2);
     assert_eq!(message, "column 'rf' is out of range at row 3");
+    let no_rf = batch.project(&[0, 1]).unwrap();
+    assert!(matches!(
+        horizon_density(&no_rf, Weighting::FineEarth),
+        Err(ArrowAdapterError::MissingColumn { column: "rf" })
+    ));
 }

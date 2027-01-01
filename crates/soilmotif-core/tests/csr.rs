@@ -539,6 +539,13 @@ fn a_profile_covers_its_own_edges() {
         // An interval that starts at a horizon does not touch the one above it.
         weighted_interval_mean_csr(&fit, &csr, &[f64::NAN, 1.5], &intervals, &mut mass).unwrap();
         assert!(mass[0].is_nan() && mass[1].is_finite());
+
+        // Horizons that are not those of the fit.
+        let other = sample_csr(&top, &[25.0, 152.4], &[4.0, 1.0], &[0, 2], None, None);
+        let mut out = [7.0; 4];
+        let e = weighted_interval_mean_csr(&fit, &other, &[1.5, 1.5], &intervals, &mut out);
+        assert_eq!(e.unwrap_err().kind, CsrErrorKind::InconsistentFit);
+        assert_eq!(out, [7.0; 4]);
     }
 }
 
@@ -618,12 +625,33 @@ fn weighted_interval_means_match_brute_force_and_need_full_mass() {
     assert!(got[0].is_nan() && got[1].is_finite() && got[10].is_finite());
     assert!(mean(&[0.0; 7]).unwrap().iter().all(|v| v.is_nan()));
 
-    partial[1] = -1.0;
-    let e = mean(&partial).unwrap_err();
+    // Profile 1 as one horizon, and without its last horizon.
+    for end in [30.0, 10.0] {
+        let bottom = [12.3, 40.0, 90.0, end, 10.0, 30.0];
+        let other = sample_csr(
+            &[0.0, 12.3, 40.0, 0.0, 0.0, 10.0],
+            &bottom,
+            &[1.0; 6],
+            &[0, 3, 4, 6],
+            None,
+            None,
+        );
+        let mut out = vec![0.0; 3 * intervals.len()];
+        let e = weighted_interval_mean_csr(&fit, &other, &[1.0; 6], &intervals, &mut out);
+        let e = e.unwrap_err();
+        assert_eq!((e.kind, e.profile), (CsrErrorKind::InconsistentFit, 1));
+    }
+
+    // A bad density in the last profile leaves the whole output as it was.
+    let mut bad = density;
+    bad[6] = -1.0;
+    let mut out = vec![7.0; 3 * intervals.len()];
+    let e = weighted_interval_mean_csr(&fit, &csr, &bad, &intervals, &mut out).unwrap_err();
     assert_eq!(
         (e.kind, e.profile),
-        (CsrErrorKind::Mapping(MappingError::InvalidMass), 0)
+        (CsrErrorKind::Mapping(MappingError::InvalidMass), 2)
     );
+    assert!(out.iter().all(|&v| v == 7.0));
     assert_eq!(
         mean(&density[..6]).unwrap_err().kind,
         CsrErrorKind::ColumnLengthMismatch

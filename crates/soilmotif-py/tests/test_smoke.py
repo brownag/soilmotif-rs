@@ -58,6 +58,14 @@ def test_interval_mean_weighting():
     assert mineral[2] != mineral[2]  # no `om` in the second horizon
     assert mineral[3] == pytest.approx(60, abs=1e-4)
 
+    # The exact bottom of a profile, which float32 rounds down.
+    deep = table.set_column(2, "bottom", [[10.0, 152.4, 10.0, 152.4]])
+    for weighting in ("depth", "fine_earth", "mineral"):
+        out = soilmotif_py.interval_mean_batch(
+            deep, [(10, 152.4)], lambda_val=0.0, weighting=weighting
+        ).to_pydict()["value"]
+        assert out[0] == pytest.approx(2, abs=1e-4)
+
     # A separate setting, which changes the smoothing only.
     assert mean(mass_weighted=True) == pytest.approx(mean(), abs=1e-4)
 
