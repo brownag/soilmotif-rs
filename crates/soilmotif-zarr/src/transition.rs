@@ -82,35 +82,51 @@ pub struct TransitionPixel {
 impl TransitionSpec {
     pub(crate) fn validate(&self, name: &str) -> Result<(), ZarrError> {
         let n = self.parts.len();
+        // JSON has no number for infinity or NaN.
         let parts_ok = match self.domain {
-            DomainSpec::Bounded { low, high } => n == 1 && low < high,
-            DomainSpec::Composition { total } => (2..=MAX_PARTS).contains(&n) && total > 0.0,
+            DomainSpec::Bounded { low, high } => {
+                n == 1 && low < high && low.is_finite() && high.is_finite()
+            }
+            DomainSpec::Composition { total } => {
+                (2..=MAX_PARTS).contains(&n) && total > 0.0 && total.is_finite()
+            }
         };
         if !parts_ok {
             return Err(ZarrError::InvalidMetadata(format!(
                 "property '{name}': domain does not fit {n} part(s)"
             )));
         }
-        if self.arrays.len() != n + 2 {
+        if (1..n).any(|i| self.parts[..i].contains(&self.parts[i])) {
             return Err(ZarrError::InvalidMetadata(format!(
-                "property '{name}' needs {} arrays (one per part, then two ramp fractions), got {}",
-                n + 2,
-                self.arrays.len()
+                "property '{name}': part names must differ"
             )));
         }
-        if self.replacement.as_ref().is_some_and(|r| r.len() != n) {
+        self.check_arrays()
+            .map_err(|e| ZarrError::InvalidMetadata(format!("property '{name}' {e}")))?;
+        let bad = |r: &Vec<f64>| r.len() != n || r.iter().any(|v| !v.is_finite());
+        if self.replacement.as_ref().is_some_and(bad) {
             return Err(ZarrError::InvalidMetadata(format!(
-                "property '{name}' needs one replacement value per part"
+                "property '{name}' needs one finite replacement value per part"
             )));
         }
         Ok(())
     }
 
+    fn check_arrays(&self) -> Result<(), String> {
+        let (need, got) = (self.parts.len() + 2, self.arrays.len());
+        if need == got {
+            return Ok(());
+        }
+        Err(format!(
+            "needs {need} arrays (one per part, then two ramp fractions), got {got}"
+        ))
+    }
+
     /// Profile of `pixel` (`iy * nx + ix`) in a tile, ready for
     /// `soilmotif_core::transition`, or `None` where the pixel has no data.
     ///
-    /// Horizons without thickness or with a NaN plateau are left out. The second
-    /// value is the mass per cm of each horizon, from `boundary_m` and `m_max`,
+    /// Horizons without thickness or with a NaN plateau are left out. Parts that
+    /// a codec rounded are rescaled to the total. The second value is the mass per cm of each horizon, from `boundary_m` and `m_max`,
     /// for mass-weighted means. It is NaN where the store has no mass.
     ///
     /// Depths come from `f32`: a profile to 152.4 cm ends at 152.39999. Round query
@@ -122,25 +138,45 @@ impl TransitionSpec {
         pixel: usize,
         buffer: &'b mut TransitionPixel,
     ) -> Result<Option<(TransitionRef<'b>, &'b [f64])>, ZarrError> {
-        let missing =
-            |name: &str| ZarrError::InvalidMetadata(format!("tile lacks '{name}' for this pixel"));
+        let missing = |name: &str| format!("tile lacks '{name}'");
         let (nh, n_pixels) = (tile.n_horizons, tile.ny * tile.nx);
-        let at = |name: &str, h: usize| {
-            tile.horizon_slice(name, h)
-                .and_then(|s| s.get(pixel))
-                .map(|&v| f64::from(v))
-                .ok_or_else(|| missing(name))
-        };
         // Lower edge of horizon `h`; the last one is stored on its own.
         let edge = |inner: &Option<Vec<f32>>, last: &[f32], h: usize| {
-            let v = if h + 1 < nh {
-                inner.as_ref()?.get(h * n_pixels + pixel)
+            if h + 1 < nh {
+                inner.as_ref()?.get(h * n_pixels + pixel).copied()
             } else {
-                last.get(pixel)
-            };
-            v.map(|&v| f64::from(v))
+                last.get(pixel).copied()
+            }
         };
-        let b = buffer;
+        self.profile(
+            nh,
+            |i, h| {
+                let name = &self.arrays[i];
+                let plane = tile.horizon_slice(name, h);
+                let value = plane.and_then(|s| s.get(pixel));
+                value.copied().ok_or_else(|| missing(name))
+            },
+            |h| {
+                edge(&support.boundary_z, &support.z_max, h)
+                    .ok_or_else(|| missing("boundary_z or z_max"))
+            },
+            |h| edge(&support.boundary_m, &support.m_max, h).unwrap_or(f32::NAN),
+            buffer,
+        )
+        .map_err(|e| ZarrError::InvalidMetadata(format!("pixel {pixel}: {e}")))
+    }
+
+    /// Profile of one pixel from `value(array, horizon)`, and the depth and mass at
+    /// the bottom of each horizon.
+    pub(crate) fn profile<'b>(
+        &self,
+        horizons: usize,
+        value: impl Fn(usize, usize) -> Result<f32, String>,
+        depth: impl Fn(usize) -> Result<f32, String>,
+        mass: impl Fn(usize) -> f32,
+        b: &'b mut TransitionPixel,
+    ) -> Result<Option<(TransitionRef<'b>, &'b [f64])>, String> {
+        self.check_arrays()?;
         for v in [
             &mut b.top,
             &mut b.bottom,
@@ -151,29 +187,39 @@ impl TransitionSpec {
         ] {
             v.clear();
         }
-        let (plateaus, ramps) = self.arrays.split_at(self.parts.len());
+        let parts = self.parts.len();
+        let value = |i, h| value(i, h).map(f64::from);
         let (mut top, mut mass_top) = (0.0, 0.0);
-        for h in 0..nh {
-            let bottom = edge(&support.boundary_z, &support.z_max, h);
-            let bottom = bottom.ok_or_else(|| missing("boundary_z or z_max"))?;
-            let mass_bottom = edge(&support.boundary_m, &support.m_max, h).unwrap_or(f64::NAN);
-            let start = b.plateau.len();
-            for name in plateaus {
-                b.plateau.push(at(name, h)?);
-            }
-            if bottom > top && b.plateau[start..].iter().all(|v| !v.is_nan()) {
-                b.top.push(top);
-                b.bottom.push(bottom);
-                b.upper.push(at(&ramps[0], h)?);
-                b.lower.push(at(&ramps[1], h)?);
-                b.density.push((mass_bottom - mass_top) / (bottom - top));
-            } else {
-                b.plateau.truncate(start);
+        let mut depths_ok = true;
+        for h in 0..horizons {
+            let (bottom, mass_bottom) = (f64::from(depth(h)?), f64::from(mass(h)));
+            // Also false for NaN.
+            depths_ok &= bottom >= top;
+            if bottom > top {
+                let start = b.plateau.len();
+                for i in 0..parts {
+                    b.plateau.push(value(i, h)?);
+                }
+                if b.plateau[start..].iter().all(|v| !v.is_nan()) {
+                    if let DomainSpec::Composition { total } = self.domain {
+                        close_rounded(&mut b.plateau[start..], total)?;
+                    }
+                    b.top.push(top);
+                    b.bottom.push(bottom);
+                    b.upper.push(value(parts, h)?);
+                    b.lower.push(value(parts + 1, h)?);
+                    b.density.push((mass_bottom - mass_top) / (bottom - top));
+                } else {
+                    b.plateau.truncate(start);
+                }
             }
             (top, mass_top) = (bottom, mass_bottom);
         }
         if b.top.is_empty() {
             return Ok(None);
+        }
+        if !depths_ok {
+            return Err("depths decrease or are missing in a profile with data".into());
         }
         let fit = TransitionRef {
             top: &b.top,
@@ -181,13 +227,25 @@ impl TransitionSpec {
             plateau: &b.plateau,
             upper: &b.upper,
             lower: &b.lower,
-            parts: self.parts.len(),
+            parts,
             domain: self.domain.into(),
             scale: self.scale.into(),
         };
-        fit.validate().map_err(|e| {
-            ZarrError::InvalidMetadata(format!("pixel {pixel} holds no valid profile: {e:?}"))
-        })?;
+        fit.validate()
+            .map_err(|e| format!("no valid profile: {e:?}"))?;
         Ok(Some((fit, &b.density)))
     }
+}
+
+/// Rescale parts to `total` if their sum is off by no more than a narrow codec
+/// can cause. `bfloat16` moves a value by up to 0.2 %.
+fn close_rounded(parts: &mut [f64], total: f64) -> Result<(), String> {
+    let sum: f64 = parts.iter().sum();
+    if !((sum - total).abs() <= 0.01 * total) {
+        return Err(format!("parts sum to {sum}, not to {total}"));
+    }
+    for p in parts {
+        *p = (*p * (total / sum)).min(total);
+    }
+    Ok(())
 }

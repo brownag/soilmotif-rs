@@ -379,32 +379,277 @@ fn a_refused_store_is_not_touched() {
     }
 }
 
-#[test]
-fn mass_that_decreases_with_depth_is_refused() {
-    let md = metadata(ScaleKind::Original);
-    let arrays = ["sand", "silt", "clay", "texture_upper", "texture_lower"];
-    let values = [[60.0; H], [30.0; H], [10.0; H], [0.0; H], [0.0; H]];
-    let write = |mass: [f32; 2], m_max: f32| {
+/// One pixel of texture to 30 cm.
+struct Texture {
+    values: [[f32; H]; PARTS + 2],
+    boundary_z: [f32; H - 1],
+    z_max: f32,
+    boundary_m: [f32; H - 1],
+    m_max: f32,
+    codec: Option<CodecSpec>,
+    /// New name for the first ramp array.
+    name: &'static str,
+    edit: fn(&mut TransitionSpec),
+}
+
+const TEXTURE: Texture = Texture {
+    values: [[60.0; H], [30.0; H], [10.0; H], [0.0; H], [0.0; H]],
+    boundary_z: [10.0, 20.0],
+    z_max: 30.0,
+    boundary_m: [10.0, 25.0],
+    m_max: 40.0,
+    codec: None,
+    name: "texture_upper",
+    edit: |_| (),
+};
+
+impl Texture {
+    fn write(&self, dir: &TempDir) -> Result<(), String> {
+        let mut md = metadata(ScaleKind::Original);
+        let Some(PropertyEntry::Transition(spec)) = md.properties.get_mut("texture") else {
+            unreachable!()
+        };
+        spec.arrays[PARTS] = self.name.to_string();
+        (self.edit)(spec);
+        let arrays = spec.arrays.clone();
+        let mut config = WriterConfig::default();
+        for name in &arrays[..PARTS] {
+            if let Some(codec) = self.codec {
+                config.array_codecs.insert(name.clone(), codec);
+            }
+        }
         let data = SoilmotifGridData {
             metadata: &md,
             y: &[0.0],
             x: &[0.0],
-            z_max: &[30.0],
-            m_max: &[m_max],
-            boundary_m: Some(&mass),
-            boundary_z: Some(&[10.0, 20.0]),
+            z_max: &[self.z_max],
+            m_max: &[self.m_max],
+            boundary_m: Some(&self.boundary_m),
+            boundary_z: Some(&self.boundary_z),
             arrays: arrays
-                .iter()
-                .map(|n| n.to_string())
-                .zip(values.iter().map(|v| v.as_slice()))
+                .into_iter()
+                .zip(self.values.iter().map(|v| v.as_slice()))
                 .collect(),
         };
-        let dir = TempDir::new().unwrap();
         let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
-        write_soilmotif_store(storage, &data, &WriterConfig::default()).is_ok()
-    };
-    assert!(write([10.0, 25.0], 40.0));
-    assert!(write([f32::NAN; 2], f32::NAN));
-    assert!(!write([10.0, 45.0], 40.0));
-    assert!(!write([10.0, 25.0], f32::INFINITY));
+        write_soilmotif_store(storage, &data, &config).map_err(|e| e.to_string())
+    }
+
+    /// Plateaus of all horizons, as a reader gets them.
+    fn read(dir: &TempDir) -> Vec<f64> {
+        let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
+        let reader = SoilmotifReader::open(storage).unwrap();
+        let PropertyEntry::Transition(spec) = &reader.metadata().properties["texture"] else {
+            unreachable!()
+        };
+        let support = reader.read_support_tile(0..1, 0..1).unwrap();
+        let tile = reader.read_property_tile("texture", 0..1, 0..1).unwrap();
+        let mut buffer = TransitionPixel::default();
+        let profile = spec.pixel(&support, &tile, 0, &mut buffer).unwrap();
+        profile.unwrap().0.plateau.to_vec()
+    }
+}
+
+#[test]
+fn texture_that_no_reader_could_use_is_refused() {
+    let dir = TempDir::new().unwrap();
+    TEXTURE.write(&dir).unwrap();
+    let nan = f32::NAN;
+    let refused = [
+        // Mass that decreases with depth, or is infinite.
+        (
+            "m1",
+            Texture {
+                boundary_m: [10.0, 45.0],
+                ..TEXTURE
+            },
+        ),
+        (
+            "m2",
+            Texture {
+                m_max: f32::INFINITY,
+                ..TEXTURE
+            },
+        ),
+        // Depths that decrease or are missing beside data.
+        (
+            "z1",
+            Texture {
+                z_max: 15.0,
+                ..TEXTURE
+            },
+        ),
+        (
+            "z2",
+            Texture {
+                boundary_z: [10.0, nan],
+                ..TEXTURE
+            },
+        ),
+        (
+            "z3",
+            Texture {
+                boundary_z: [nan, 20.0],
+                ..TEXTURE
+            },
+        ),
+        (
+            "z4",
+            Texture {
+                z_max: nan,
+                ..TEXTURE
+            },
+        ),
+        // Parts that do not sum to the total.
+        (
+            "s1",
+            Texture {
+                values: [[60.0; H], [30.0; H], [15.0; H], [0.0; H], [0.0; H]],
+                ..TEXTURE
+            },
+        ),
+        // Names of other arrays, and names that Zarr does not allow.
+        (
+            "n1",
+            Texture {
+                name: "z_max",
+                ..TEXTURE
+            },
+        ),
+        (
+            "n2",
+            Texture {
+                name: "y",
+                ..TEXTURE
+            },
+        ),
+        (
+            "n3",
+            Texture {
+                name: "u/",
+                ..TEXTURE
+            },
+        ),
+        (
+            "n4",
+            Texture {
+                name: "a//b",
+                ..TEXTURE
+            },
+        ),
+        (
+            "n5",
+            Texture {
+                name: "__x",
+                ..TEXTURE
+            },
+        ),
+        (
+            "n6",
+            Texture {
+                name: "",
+                ..TEXTURE
+            },
+        ),
+        // Numbers that JSON cannot hold, and repeated parts.
+        (
+            "j1",
+            Texture {
+                edit: |s| s.replacement = Some(vec![0.5, f64::NAN, 0.5]),
+                ..TEXTURE
+            },
+        ),
+        (
+            "j2",
+            Texture {
+                values: [[nan; H]; PARTS + 2],
+                edit: |s| {
+                    s.domain = DomainSpec::Composition {
+                        total: f64::INFINITY,
+                    }
+                },
+                ..TEXTURE
+            },
+        ),
+        (
+            "j3",
+            Texture {
+                edit: |s| s.parts[1] = "sand".into(),
+                ..TEXTURE
+            },
+        ),
+    ];
+    let mut accepted = Vec::new();
+    for (case, texture) in refused {
+        if texture.write(&dir).is_ok()
+            || std::panic::catch_unwind(|| Texture::read(&dir)).ok()
+                != Some([60.0, 30.0, 10.0].repeat(H))
+        {
+            accepted.push(case);
+            let _ = std::fs::remove_dir_all(dir.path());
+            std::fs::create_dir_all(dir.path()).unwrap();
+            TEXTURE.write(&dir).unwrap();
+        }
+    }
+    assert!(accepted.is_empty(), "written or changed: {accepted:?}");
+    // No mass, and no data, are not errors.
+    Texture {
+        boundary_m: [nan; 2],
+        m_max: nan,
+        ..TEXTURE
+    }
+    .write(&dir)
+    .unwrap();
+    Texture {
+        values: [[nan; H]; PARTS + 2],
+        z_max: 0.0,
+        ..TEXTURE
+    }
+    .write(&dir)
+    .unwrap();
+}
+
+/// A narrow codec rounds each part. The reader gives parts that sum to the total.
+#[test]
+fn parts_from_a_narrow_codec_sum_to_the_total() {
+    let third = [100.0 / 3.0; H];
+    for codec in [
+        None,
+        Some(CodecSpec::Float16),
+        Some(CodecSpec::BFloat16),
+        i16_codec(50.0, 600.0),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let values = [third, third, third, [0.0; H], [0.0; H]];
+        Texture {
+            values,
+            codec,
+            ..TEXTURE
+        }
+        .write(&dir)
+        .unwrap();
+        for row in Texture::read(&dir).chunks(PARTS) {
+            assert!(
+                (row.iter().sum::<f64>() - 100.0).abs() < 1e-9,
+                "{codec:?} {row:?}"
+            );
+            assert!((row[0] - 100.0 / 3.0).abs() < 0.1, "{codec:?} {row:?}");
+        }
+    }
+}
+
+#[test]
+fn a_spec_with_too_few_arrays_is_an_error_not_a_panic() {
+    let dir = TempDir::new().unwrap();
+    LOG_RATIO.write(&dir).unwrap();
+    let storage = Arc::new(FilesystemStore::new(dir.path()).unwrap());
+    let reader = SoilmotifReader::open(storage).unwrap();
+    let support = reader.read_support_tile(0..1, 0..1).unwrap();
+    let tile = reader.read_property_tile("om", 0..1, 0..1).unwrap();
+    for n in 0..3 {
+        let mut spec = LOG_RATIO.spec();
+        spec.arrays.truncate(n);
+        let mut buffer = TransitionPixel::default();
+        assert!(spec.pixel(&support, &tile, 0, &mut buffer).is_err());
+    }
 }

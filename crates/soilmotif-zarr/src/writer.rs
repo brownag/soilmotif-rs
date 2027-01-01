@@ -11,6 +11,7 @@ use zarrs::metadata::NodeMetadata;
 use zarrs::metadata_ext::group::consolidated_metadata::{
     ConsolidatedMetadata, ConsolidatedMetadataKind,
 };
+use zarrs::node::NodePath;
 use zarrs::storage::ReadableWritableStorageTraits;
 
 use crate::error::ZarrError;
@@ -18,7 +19,6 @@ use crate::quantize::{
     encode_f32_bytes, stored_value, validate_codec, zarrs_data_type, zarrs_fill_value,
     zarrs_sharding_codec, DefaultPrecisionBudget, DEFAULT_ZSTD_LEVEL,
 };
-use crate::reader::{PropertyTile, SupportTile};
 use crate::schema::{CodecSpec, EncodingKind, PropertyEntry, SoilmotifMetadata};
 use crate::transition::{TransitionPixel, TransitionSpec};
 
@@ -412,63 +412,64 @@ fn check_transition(
     data: &SoilmotifGridData<'_>,
     codecs: &BTreeMap<String, CodecSpec>,
 ) -> Result<(), ZarrError> {
-    let (ny, nx) = (data.y.len(), data.x.len());
-    let edge = |cell: usize| {
-        let inner = data.boundary_z.and_then(|z| z.get(cell));
-        *inner.unwrap_or(&data.z_max[cell % (ny * nx)])
-    };
-    let mut arrays = BTreeMap::new();
-    for name in &spec.arrays {
-        let codec = codecs[name];
-        let mut stored = Vec::with_capacity(data.arrays[name].len());
-        for (cell, &v) in data.arrays[name].iter().enumerate() {
+    let (nh, n_pixels) = (data.metadata.max_horizons, data.z_max.len());
+    let arrays: Vec<_> = spec
+        .arrays
+        .iter()
+        .map(|name| (name, data.arrays[name], codecs[name]))
+        .collect();
+    let mut buffer = TransitionPixel::default();
+    for pixel in 0..n_pixels {
+        let stored = |i: usize, h: usize| {
+            let (name, values, codec) = arrays[i];
+            let v = values[h * n_pixels + pixel];
             let back = stored_value(v, codec);
             if let CodecSpec::FixedScaleOffsetI16 { scale, .. } = codec {
-                // No reader uses the values of padding, which has no thickness.
-                let used = edge(cell) > cell.checked_sub(ny * nx).map_or(0.0, edge);
                 // Rounding moves a value by half a step. NaN fails this test too.
-                if used && !(f64::from((back - v).abs()) <= 1.0 / scale.abs()) {
-                    return Err(ZarrError::InvalidMetadata(format!(
-                        "array '{name}': its codec would store {v} as {back}"
-                    )));
+                if !(f64::from((back - v).abs()) <= 1.0 / scale.abs()) {
+                    return Err(format!("the codec of '{name}' would store {v} as {back}"));
                 }
             }
-            stored.push(back);
-        }
-        arrays.insert(name.clone(), stored);
-    }
-    let support = SupportTile {
-        ny,
-        nx,
-        z_max: data.z_max.to_vec(),
-        m_max: data.m_max.to_vec(),
-        boundary_m: data.boundary_m.map(<[f32]>::to_vec),
-        boundary_z: data.boundary_z.map(<[f32]>::to_vec),
-    };
-    let tile = PropertyTile {
-        n_horizons: data.metadata.max_horizons,
-        ny,
-        nx,
-        arrays,
-    };
-    let mut buffer = TransitionPixel::default();
-    for pixel in 0..ny * nx {
+            Ok(back)
+        };
+        let edge = |inner: Option<&[f32]>, last: &[f32], h: usize| {
+            if h + 1 < nh {
+                inner.map_or(f32::NAN, |v| v[h * n_pixels + pixel])
+            } else {
+                last[pixel]
+            }
+        };
         let refuse = |why: String| {
             ZarrError::InvalidMetadata(format!(
-                "property '{property}' as its codecs store it: {why}"
+                "property '{property}' as its codecs store it, pixel {pixel}: {why}"
             ))
         };
-        let profile = spec.pixel(&support, &tile, pixel, &mut buffer);
-        if let Some((_, density)) = profile.map_err(|e| refuse(e.to_string()))? {
+        let profile = spec.profile(
+            nh,
+            stored,
+            |h| Ok(edge(data.boundary_z, data.z_max, h)),
+            |h| edge(data.boundary_m, data.m_max, h),
+            &mut buffer,
+        );
+        if let Some((_, density)) = profile.map_err(refuse)? {
             if density.iter().any(|&d| d < 0.0 || d.is_infinite()) {
-                return Err(refuse(format!(
-                    "mass at pixel {pixel} decreases with depth or is infinite"
-                )));
+                return Err(refuse("mass decreases with depth or is infinite".into()));
             }
         }
     }
     Ok(())
 }
+
+/// Coordinate and support arrays, which a parameter array would overwrite.
+const RESERVED_ARRAYS: [&str; 7] = [
+    "y",
+    "x",
+    "horizon",
+    "z_max",
+    "m_max",
+    "boundary_m",
+    "boundary_z",
+];
 
 fn collect_declared_arrays(
     metadata: &SoilmotifMetadata,
@@ -483,6 +484,14 @@ fn collect_declared_arrays(
             )));
         }
         for name in arrays {
+            if name.is_empty()
+                || RESERVED_ARRAYS.contains(&name.as_str())
+                || NodePath::new(&format!("/{name}")).is_err()
+            {
+                return Err(ZarrError::InvalidMetadata(format!(
+                    "property '{prop_name}': '{name}' cannot be the name of a parameter array"
+                )));
+            }
             if !seen.insert(name.clone()) {
                 return Err(ZarrError::InvalidMetadata(format!(
                     "duplicate parameter array '{name}' across properties"
