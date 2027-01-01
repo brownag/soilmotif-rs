@@ -212,3 +212,33 @@ fn the_zero_is_named_not_the_part_that_holds_the_total() {
     let e = fit_transitions(&batch, &options(Scale::LogRatio, Replacement::None)).unwrap_err();
     assert!(e.to_string().starts_with("row 0: 'silt' is 0"), "{e}");
 }
+
+#[test]
+fn a_part_cannot_share_a_name_with_an_output_column() {
+    let batch = RecordBatch::try_from_iter([
+        (
+            "id",
+            Arc::new(StringArray::from(vec!["a"])) as Arc<dyn Array>,
+        ),
+        ("top", Arc::new(Float64Array::from(vec![0.0]))),
+        ("bottom", Arc::new(Float64Array::from(vec![10.0]))),
+        ("depth", Arc::new(Float64Array::from(vec![5.0]))),
+    ])
+    .unwrap();
+    let options = TransitionOptions {
+        parts: vec!["depth".into()],
+        domain: Domain::Bounded {
+            low: 0.0,
+            high: 100.0,
+        },
+        ..options(Scale::Original, Replacement::None)
+    };
+    let fit = fit_transitions(&batch, &options).unwrap();
+    assert!(fit
+        .evaluate(&[5.0])
+        .unwrap_err()
+        .to_string()
+        .contains("'depth'"));
+    // Only `evaluate` has a `depth` column.
+    assert!(fit.interval_mean(&[(0.0, 5.0)], Weighting::Depth).is_ok());
+}

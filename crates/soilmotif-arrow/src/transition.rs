@@ -590,6 +590,14 @@ impl TransitionBatch {
     ) -> Result<RecordBatch, TransitionBatchError> {
         let (n, m) = (self.n_profiles(), queries[0].len());
         let parts = &self.options.parts;
+        if let Some(part) = parts
+            .iter()
+            .find(|&p| p == "id" || names.contains(&p.as_str()))
+        {
+            return setting(format!(
+                "part '{part}' has the name of an output column; rename it"
+            ));
+        }
         let ids = borrow_id_column(&self.batch)?;
         let mut fields = vec![Field::new("id", ids.data_type(), false)];
         let mut columns =
