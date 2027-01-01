@@ -10,7 +10,7 @@ use crate::integrate::{stock_mass_space, IntegrationError};
 use crate::mapping::{depth_to_mass, horizon_mass, MappingError};
 use crate::spline::{
     evaluate, fit_equal_area_quad_gapped, fit_equal_area_quad_gapped_with_weights, interval_mean,
-    SoilMotifError,
+    within_extent, SoilMotifError,
 };
 use crate::{ClampPolicy, QuadCoeffs, SplineFidelity};
 
@@ -330,10 +330,10 @@ fn eval_one(
     depth: f64,
     clamp: ClampPolicy,
 ) -> Result<f64, SoilMotifError> {
-    if !(f64::from(bounds[0])..=f64::from(bounds[segs.len()])).contains(&depth) {
-        return Ok(f64::NAN);
+    match within_extent(depth, bounds) {
+        Some(depth) => evaluate(segs, bounds, depth, clamp),
+        None => Ok(f64::NAN),
     }
-    evaluate(segs, bounds, depth, clamp)
 }
 
 fn clamp_policy(vlow: f64, vhigh: f64) -> ClampPolicy {
@@ -400,10 +400,10 @@ pub fn interval_means_csr(
     let clamp = clamp_policy(vlow, vhigh);
     for i in 0..n_profiles {
         let (s, b) = fit.profile(i);
-        let (lo, hi) = (f64::from(b[0]), f64::from(b[s.len()]));
         let row = i * n_intervals;
         for (k, w) in breaks.windows(2).enumerate() {
-            if !(w[0] >= lo && w[1] <= hi && w[0] < w[1]) {
+            let covered = w.iter().all(|&z| within_extent(z, b).is_some());
+            if !(covered && w[0] < w[1]) {
                 out[row + k] = f64::NAN;
                 continue;
             }
@@ -430,6 +430,9 @@ pub fn interval_means_csr(
 /// mean over interval `j`. Intervals that are invalid or extend outside a
 /// profile's fitted extent yield `f64::NAN`. Caller must supply
 /// `out.len() >= fit.n_profiles() * intervals.len()`.
+///
+/// Means weight by depth, whatever fidelity the fit used, and are means of the
+/// values as given: a mean of pH is not the pH of the mean acidity.
 pub fn interval_mean_csr(
     fit: &FitRef<'_>,
     intervals: &[(f64, f64)],
@@ -450,6 +453,113 @@ pub fn interval_mean_csr(
         for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
             out[row + j] = interval_mean(s, b, z_top, z_bottom)
                 .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+        }
+    }
+    Ok(())
+}
+
+/// Mean of the fitted spline over each `(z_top, z_bottom)` interval, weighted by mass.
+///
+/// `csr` is the input of `fit`. `density` has one value per row of `csr`: the mass
+/// per cm that carries the property, in any unit. For organic matter that is bulk
+/// density times (1 - rock fragments); for sand, silt and clay, that times
+/// (1 - organic matter). Output is laid out as in [`interval_mean_csr`].
+///
+/// The curve is the one that [`eval_csr`] evaluates. [`stock_csr`] fits another
+/// curve, in cumulative mass, so a stock is not exactly this mean times the mass.
+///
+/// An interval that horizons do not fully cover, that touches a horizon with a NaN
+/// density, or that has no mass yields `f64::NAN`. A gap between horizons has no
+/// known mass, so intervals across it yield `f64::NAN` as well.
+/// Edges are compared as `f32`, so next to a gap or a NaN density, an interval too
+/// narrow for `f32` at the edge can yield `f64::NAN` too.
+///
+/// A negative or infinite density, or a `csr` with other horizon edges than `fit`, is
+/// an error, and `out` is left untouched. A fit does not record which segments are
+/// gaps, so a `csr` with a horizon in place of a gap is not refused.
+pub fn weighted_interval_mean_csr(
+    fit: &FitRef<'_>,
+    csr: &CsrRef<'_>,
+    density: &[f64],
+    intervals: &[(f64, f64)],
+    out: &mut [f64],
+) -> Result<(), CsrError> {
+    fit.validate()?;
+    csr.validate()?;
+    let n_profiles = fit.n_profiles();
+    if csr.n_profiles() != n_profiles {
+        return Err(err(CsrErrorKind::InconsistentFit, 0));
+    }
+    if density.len() != csr.value.len() {
+        return Err(err(CsrErrorKind::ColumnLengthMismatch, 0));
+    }
+    let required = n_profiles
+        .checked_mul(intervals.len())
+        .ok_or_else(|| err(CsrErrorKind::OutputCapacityExceeded, 0))?;
+    if out.len() < required {
+        return Err(err(CsrErrorKind::OutputCapacityExceeded, 0));
+    }
+
+    for i in 0..n_profiles {
+        let (r, (_, b)) = (csr.range(i), fit.profile(i));
+        // The bounds of the fit are the edges in order, with shared edges once.
+        let mut seen = 0;
+        for z in r.clone().flat_map(|k| [csr.top[k], csr.bottom[k]]) {
+            let z = z as f32;
+            if seen > 0 && b[seen - 1] == z {
+                continue;
+            }
+            if b.get(seen) != Some(&z) {
+                return Err(err(CsrErrorKind::InconsistentFit, i));
+            }
+            seen += 1;
+        }
+        if seen != b.len() {
+            return Err(err(CsrErrorKind::InconsistentFit, i));
+        }
+        if density[r].iter().any(|&d| d < 0.0 || d.is_infinite()) {
+            return Err(err(CsrErrorKind::Mapping(MappingError::InvalidMass), i));
+        }
+    }
+
+    for i in 0..n_profiles {
+        let r = csr.range(i);
+        let (s, b) = fit.profile(i);
+        let row = i * intervals.len();
+        for (j, &(z_top, z_bottom)) in intervals.iter().enumerate() {
+            // The fit holds its edges as f32. An end that is an edge as f32 moves onto
+            // it, so that the interval does not touch the horizon on the other side.
+            // Other ends, and an interval that would become empty, keep their f64.
+            let ends = [z_top, z_bottom];
+            let on_edges = ends.map(|z| match z as f32 {
+                edge if b.contains(&edge) => f64::from(edge),
+                _ => z,
+            });
+            let [z_top, z_bottom] = if on_edges[0] < on_edges[1] {
+                on_edges
+            } else {
+                ends.map(|z| within_extent(z, b).unwrap_or(z))
+            };
+            let (mut reached, mut mass, mut sum) = (z_top, 0.0, 0.0);
+            for k in r.clone() {
+                let from = z_top.max(f64::from(csr.top[k] as f32));
+                let to = z_bottom.min(f64::from(csr.bottom[k] as f32));
+                if to <= from {
+                    continue;
+                }
+                if from == reached {
+                    reached = to;
+                }
+                let m = density[k] * (to - from);
+                mass += m;
+                sum += m * interval_mean(s, b, from, to)
+                    .map_err(|e| err(CsrErrorKind::Spline(e), i))?;
+            }
+            out[row + j] = if reached == z_bottom && mass > 0.0 {
+                sum / mass
+            } else {
+                f64::NAN
+            };
         }
     }
     Ok(())

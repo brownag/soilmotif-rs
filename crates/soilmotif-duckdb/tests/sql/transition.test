@@ -176,7 +176,7 @@ density needs one value per horizon
 # ---- scan ----
 
 statement ok
-CREATE TABLE expected AS SELECT y, x, density, s, sm_fit_transition(tops, bottoms, [sand, silt, clay], s, 0.5) AS f FROM (SELECT y, x, list(top ORDER BY horizon) AS tops, list(bottom ORDER BY horizon) AS bottoms, list(density ORDER BY horizon) AS density, list(sand ORDER BY horizon) AS sand, list(silt ORDER BY horizon) AS silt, list(clay ORDER BY horizon) AS clay FROM read_csv('${PROFILES}') GROUP BY y, x), unnest(['original', 'log_ratio']) a(s)
+CREATE TABLE expected AS SELECT y, x, density, mineral, s, sm_fit_transition(tops, bottoms, [sand, silt, clay], s, 0.5) AS f FROM (SELECT y, x, list(top ORDER BY horizon) AS tops, list(bottom ORDER BY horizon) AS bottoms, list(density ORDER BY horizon) AS density, list(density * (1 - om / 100) ORDER BY horizon) AS mineral, list(sand ORDER BY horizon) AS sand, list(silt ORDER BY horizon) AS silt, list(clay ORDER BY horizon) AS clay FROM read_csv('${PROFILES}') GROUP BY y, x), unnest(['original', 'log_ratio']) a(s)
 
 query IIIIII
 DESCRIBE SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
@@ -207,6 +207,46 @@ query I
 SELECT count(clay) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_a := 100, z_b := 152.4, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
 ----
 1999
+
+# Mineral mass: fine-earth mass less the organic matter of the same store. One pixel
+# more is NULL, which has texture but no organic matter in a horizon.
+query III
+SELECT count(*), count(*) FILTER (WHERE t.clay IS NULL), bool_and(near(t.sand, v[1], 1e-3) AND near(t.silt, v[2], 1e-3) AND near(t.clay, v[3], 1e-3)) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 100, weighting := 'mineral', y_min := 44, y_max := 45, x_min := -120, x_max := -119) t JOIN (SELECT y, x, sm_transition_mean(f, 0, 100, mineral) AS v FROM expected WHERE s = 'original') e ON t.y = e.y AND t.x = e.x
+----
+2000	3	True
+
+query II
+SELECT count(t.clay), bool_and(near(t.clay, v[3], 1e-3)) FROM read_soilmotif_transition('${LOG_RATIO}', property := 'texture', z_a := 5, z_b := 90, weighting := 'mineral', organic_matter := 'om', y_min := 44, y_max := 45, x_min := -120, x_max := -119) t JOIN (SELECT y, x, sm_transition_mean(f, 5, 90, mineral) AS v FROM expected WHERE s = 'log_ratio') e ON t.y = e.y AND t.x = e.x
+----
+1997	True
+
+# The horizon without organic matter ends above 110 cm, so the one under it still has
+# a mean, down to the exact bottom of the profile. Only the empty pixel is NULL.
+query I
+SELECT count(clay) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_a := 110, z_b := 152.4, weighting := 'mineral', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+1999
+
+# The weights differ by more than the tolerance above, so those checks can fail.
+query I
+SELECT max(abs(sm_transition_mean(f, 0, 100, mineral)[3] - sm_transition_mean(f, 0, 100, density)[3])) > 0.1 FROM expected
+----
+True
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 30, weighting := 'mineral', organic_matter := 'humus', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+weighting 'mineral' needs organic matter, and the store has no property 'humus'
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 30, weighting := 'mineral', organic_matter := 'texture', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+organic matter 'texture' needs limits 0 to 100 (percent) or 0 to 1
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 30, weighting := 'fine_earth', organic_matter := 'om', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+organic_matter applies only to weighting 'mineral'
 
 # The horizon left out is missing only at its own depths.
 query II
@@ -239,7 +279,7 @@ store lacks boundary_m, needed for weighting by mass
 statement error
 SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'ph', z := 25, y_min := 44, y_max := 45, x_min := -120, x_max := -119)
 ----
-unknown property 'ph' (store holds texture)
+unknown property 'ph' (store holds om, texture)
 
 statement error
 SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', y_min := 44, y_max := 45, x_min := -120, x_max := -119)

@@ -68,7 +68,9 @@ FROM fits;
 
 A depth or interval that usable horizons do not fully cover gives NULL. An empty list means "not given".
 
-`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store. For texture that is not the mineral mass, so organic horizons weigh too much. Depths are compared as float32, as they are stored.
+`read_soilmotif_transition` reads `plateau_transition` stores the same way as `read_soilmotif_zarr`: local or `http(s)://`, with a required bbox. `weighting := 'fine_earth'` weights an interval by the mass in the store, for organic matter and carbon. `weighting := 'mineral'` is for sand, silt and clay: it takes off the organic matter of each horizon, from the property `om` of the same store, or from another property with `organic_matter := 'name'`. That property needs limits 0 to 100 (percent) or 0 to 1. A horizon without an organic matter value gives NULL for intervals that touch it. Depths are compared as float32, as they are stored.
+
+Means of pH are means of the pH values, not the pH of the mean acidity.
 
 ### Opt in to parallel local decode
 

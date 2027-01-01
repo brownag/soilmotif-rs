@@ -4,8 +4,9 @@ use arrow_array::{Float64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use serde_json::Value;
 use soilmotif_arrow::{
-    eval_to_record_batch, export_record_batch, fit_batch, fit_to_record_batch, horizons_to_csr,
-    import_horizon_batch, stock_to_record_batch, ArrowAdapterError,
+    eval_to_record_batch, export_record_batch, fit_batch, fit_to_record_batch, horizon_density,
+    horizons_to_csr, import_horizon_batch, stock_to_record_batch,
+    weighted_interval_mean_to_record_batch, ArrowAdapterError, Weighting,
 };
 use soilmotif_core::csr::{self, CsrError, CsrRef, FitRef};
 use soilmotif_core::QuadCoeffs;
@@ -367,7 +368,19 @@ fn assert_core_error(actual: ArrowAdapterError, expected: CsrError) {
 
 #[test]
 fn mixed_group_eval_and_stock_match_scalar_exactly() {
-    let depths = [f64::NAN, -0.1, 0.0, 11.0, 12.0, 13.1, 14.0, 24.0, 91.0];
+    // 12.0000001 is 12 as f32, so it is the bottom of a profile that ends at 12.
+    let depths = [
+        f64::NAN,
+        -0.1,
+        0.0,
+        11.0,
+        12.0,
+        12.0000001,
+        13.1,
+        14.0,
+        24.0,
+        91.0,
+    ];
     for n in [1, 2, 7, 32, 33, 65] {
         for gap in [false, true] {
             let batch = mixed_batch(n, gap);
@@ -390,6 +403,35 @@ fn mixed_group_eval_and_stock_match_scalar_exactly() {
             }
         }
     }
+}
+
+#[test]
+fn weighted_interval_means_are_profile_major() {
+    let f64s = |v: [f64; 4]| Arc::new(Float64Array::from(v.to_vec())) as arrow_array::ArrayRef;
+    let batch = RecordBatch::try_from_iter([
+        (
+            "id",
+            Arc::new(StringArray::from(vec!["a", "a", "b", "b"])) as arrow_array::ArrayRef,
+        ),
+        ("top", f64s([0.0, 10.0, 0.0, 10.0])),
+        ("bottom", f64s([10.0, 30.0, 10.0, 30.0])),
+        ("value", f64s([60.0, 2.0, 30.0, 6.0])),
+        ("bd", f64s([0.2, 1.5, 1.0, 1.0])),
+        ("rf", f64s([0.0, 0.0, 0.0, 0.5])),
+    ])
+    .unwrap();
+    let csr = horizons_to_csr(&batch, Unweighted).unwrap();
+    let fit = fit_batch(&csr, &[0.0], Unweighted).unwrap();
+    let density = horizon_density(&batch, Weighting::FineEarth)
+        .unwrap()
+        .unwrap();
+    let intervals = [(0.0, 30.0), (10.0, 30.0)];
+    let out = weighted_interval_mean_to_record_batch(&fit, &csr, &density, &intervals).unwrap();
+    // Mass per layer: 2 and 30, then 10 and 10.
+    for (got, want) in f64_col(&out, "value").iter().zip([5.625, 2.0, 18.0, 6.0]) {
+        assert!((got - want).abs() < 1e-5, "{got} vs {want}");
+    }
+    assert_eq!(f64_col(&out, "z_top"), [0.0, 10.0, 0.0, 10.0]);
 }
 
 #[test]

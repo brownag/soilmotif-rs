@@ -116,11 +116,11 @@ mod simd {
                 .max()
                 .unwrap();
             packed.resize(count, h);
-            let mut extents = [(0.0, 0.0); CHUNK];
+            let mut extents = [(0.0f32, 0.0f32); CHUNK];
             for (lane, i) in (start..end).enumerate() {
                 let (segments, bounds) = profile(fit, i);
                 packed.set_profile(lane, segments, bounds);
-                extents[lane] = (f64::from(bounds[0]), f64::from(bounds[segments.len()]));
+                extents[lane] = (bounds[0], bounds[segments.len()]);
             }
             let soa = packed.as_soa();
             let mut coordinates = [0.0; CHUNK];
@@ -128,8 +128,10 @@ mod simd {
             let mut in_domain = [false; CHUNK];
             for (j, &depth) in depths.iter().enumerate() {
                 for (lane, &(top, bottom)) in extents[..count].iter().enumerate() {
-                    in_domain[lane] = (top..=bottom).contains(&depth);
-                    coordinates[lane] = if in_domain[lane] { depth } else { top };
+                    // Like `csr::eval_csr`: the bounds are f32, so compare as f32.
+                    in_domain[lane] = (top..=bottom).contains(&(depth as f32));
+                    // Not `clamp`, which keeps NaN.
+                    coordinates[lane] = depth.max(f64::from(top)).min(f64::from(bottom));
                 }
                 if spline::eval_batch_unfused(&soa, &coordinates[..count], &mut values[..count])
                     .is_err()
@@ -386,6 +388,35 @@ pub fn interval_mean_to_record_batch(
     fit: &FitBatch<'_>,
     intervals: &[(f64, f64)],
 ) -> Result<RecordBatch, ArrowAdapterError> {
+    interval_batch(fit, intervals, |values| {
+        core_csr::interval_mean_csr(&fit.as_fit_ref(), intervals, values)
+            .map_err(|e| ArrowAdapterError::from_csr(e, None, None))
+    })
+}
+
+/// Like [`interval_mean_to_record_batch`], weighted by mass.
+///
+/// `csr` is the input of `fit`, and `density` the mass per cm of each of its rows,
+/// from [`crate::horizon_density`]. See
+/// [`soilmotif_core::csr::weighted_interval_mean_csr`] for what yields NaN.
+pub fn weighted_interval_mean_to_record_batch(
+    fit: &FitBatch<'_>,
+    csr: &CsrBatch<'_>,
+    density: &[f64],
+    intervals: &[(f64, f64)],
+) -> Result<RecordBatch, ArrowAdapterError> {
+    let csr = csr.as_csr_ref();
+    interval_batch(fit, intervals, |values| {
+        core_csr::weighted_interval_mean_csr(&fit.as_fit_ref(), &csr, density, intervals, values)
+            .map_err(|e| ArrowAdapterError::from_csr(e, Some(&csr), None))
+    })
+}
+
+fn interval_batch(
+    fit: &FitBatch<'_>,
+    intervals: &[(f64, f64)],
+    means: impl FnOnce(&mut [f64]) -> Result<(), ArrowAdapterError>,
+) -> Result<RecordBatch, ArrowAdapterError> {
     let n = fit.n_profiles();
     let m = intervals.len();
     let total = n.checked_mul(m).ok_or_else(|| {
@@ -400,8 +431,7 @@ pub fn interval_mean_to_record_batch(
     })?;
 
     let mut values = vec![0.0f64; total];
-    core_csr::interval_mean_csr(&fit.as_fit_ref(), intervals, &mut values)
-        .map_err(|e| ArrowAdapterError::from_csr(e, None, None))?;
+    means(&mut values)?;
 
     let id_col = fit
         .ids

@@ -12,6 +12,9 @@ pub enum SplineFidelity {
     /// Standard Bishop (1999) / Malone (2009) unweighted horizon means (mpspline2 parity).
     Unweighted,
     /// Mass/thickness-weighted fidelity: exact global conservation for all lambda >= 0.
+    ///
+    /// This changes only how much each horizon resists smoothing. It does not weight
+    /// interval means; see [`csr::weighted_interval_mean_csr`] for that.
     MassWeighted,
 }
 

@@ -14,12 +14,13 @@ use pyo3::prelude::*;
 use pyo3::types::PyCapsule;
 use soilmotif_arrow::transition::{
     fit_transitions as arrow_fit_transitions, Replacement, TransitionBatch, TransitionBatchError,
-    TransitionOptions, Weighting,
+    TransitionOptions,
 };
 use soilmotif_arrow::{
     eval_to_record_batch, export_record_batch, fit_batch as arrow_fit_batch, fit_to_record_batch,
-    horizons_to_csr, import_record_batch, import_stream_from_raw, interval_mean_to_record_batch,
-    stock_to_record_batch, ArrowAdapterError,
+    horizon_density, horizons_to_csr, import_record_batch, import_stream_from_raw,
+    interval_mean_to_record_batch, stock_to_record_batch, weighted_interval_mean_to_record_batch,
+    ArrowAdapterError, Weighting,
 };
 use soilmotif_core::transition::{Distinctness, Domain, Scale};
 use soilmotif_core::SplineFidelity;
@@ -41,6 +42,17 @@ impl LambdaArg {
 
 fn adapter_err_to_py(err: ArrowAdapterError) -> PyErr {
     PyValueError::new_err(err.to_string())
+}
+
+fn weighting_from_str(weighting: &str) -> PyResult<Weighting> {
+    match weighting {
+        "depth" => Ok(Weighting::Depth),
+        "fine_earth" => Ok(Weighting::FineEarth),
+        "mineral" => Ok(Weighting::Mineral),
+        other => Err(PyValueError::new_err(format!(
+            "weighting must be 'depth', 'fine_earth' or 'mineral', got '{other}'"
+        ))),
+    }
 }
 
 fn fidelity_from_flag(mass_weighted: bool) -> SplineFidelity {
@@ -244,6 +256,9 @@ fn concat_stock_batches(
 }
 
 /// Fit equal-area quadratic splines for every profile in `batch`.
+///
+/// `mass_weighted` changes only how much each horizon resists smoothing, by its
+/// fine-earth mass. The curve is still fitted in depth.
 #[pyfunction]
 #[pyo3(signature = (batch, *, lambda_val=None, mass_weighted=false))]
 fn fit_batch<'py>(
@@ -287,19 +302,34 @@ fn eval_batch<'py>(
 }
 
 /// Analytical spline mean over `intervals` of `(z_top, z_bottom)` cm per profile.
+///
+/// `weighting` is `"depth"`, `"fine_earth"` (needs `bd` and `rf`; for organic
+/// matter) or `"mineral"` (also needs `om` in percent; for sand, silt and clay).
+/// Intervals across a gap, or that touch a horizon without `om`, then give NaN.
+/// A null `bd` or `rf` is an error.
+///
+/// `mass_weighted` is a different setting. It changes only how much each horizon
+/// resists smoothing in the fit, and does not weight the mean.
+///
+/// A mass-weighted mean times the mass is not exactly `stock_batch`, which fits
+/// its curve in cumulative mass. A mean of pH is a mean of the pH values, not the
+/// pH of the mean acidity.
 #[pyfunction]
-#[pyo3(signature = (batch, intervals, *, lambda_val=None, mass_weighted=false))]
+#[pyo3(signature = (batch, intervals, *, lambda_val=None, mass_weighted=false, weighting="depth"))]
 fn interval_mean_batch<'py>(
     py: Python<'py>,
     batch: &Bound<'py, PyAny>,
     intervals: Vec<(f64, f64)>,
     lambda_val: Option<LambdaArg>,
     mass_weighted: bool,
+    weighting: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let weighting = weighting_from_str(weighting)?;
     let rb = import_from_py(py, batch)?;
     let fidelity = fidelity_from_flag(mass_weighted);
     let lambda = lambda_val.unwrap_or(LambdaArg::Scalar(0.1));
     let csr = horizons_to_csr(&rb, fidelity).map_err(adapter_err_to_py)?;
+    let density = horizon_density(&rb, weighting).map_err(adapter_err_to_py)?;
 
     let out = if intervals.is_empty() {
         let schema = Arc::new(Schema::new(vec![
@@ -311,7 +341,11 @@ fn interval_mean_batch<'py>(
         RecordBatch::new_empty(schema)
     } else {
         let fit = arrow_fit_batch(&csr, lambda.as_slice(), fidelity).map_err(adapter_err_to_py)?;
-        interval_mean_to_record_batch(&fit, &intervals).map_err(adapter_err_to_py)?
+        match density {
+            None => interval_mean_to_record_batch(&fit, &intervals),
+            Some(d) => weighted_interval_mean_to_record_batch(&fit, &csr, &d, &intervals),
+        }
+        .map_err(adapter_err_to_py)?
     };
     export_to_pyarrow(py, out)
 }
@@ -396,16 +430,7 @@ impl TransitionFit {
         intervals: Vec<(f64, f64)>,
         weighting: &str,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let weighting = match weighting {
-            "depth" => Weighting::Depth,
-            "fine_earth" => Weighting::FineEarth,
-            "mineral" => Weighting::Mineral,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "weighting must be 'depth', 'fine_earth' or 'mineral', got '{other}'"
-                )))
-            }
-        };
+        let weighting = weighting_from_str(weighting)?;
         let out = self
             .0
             .interval_mean(&intervals, weighting)

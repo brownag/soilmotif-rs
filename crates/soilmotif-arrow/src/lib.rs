@@ -15,10 +15,10 @@ pub use ffi::{
     export_record_batch, export_stream, import_horizon_batch, import_horizon_stream,
     import_record_batch, import_stream, import_stream_from_raw,
 };
-pub use input::{horizons_to_csr, CsrBatch, IdColumn};
+pub use input::{horizon_density, horizons_to_csr, CsrBatch, IdColumn, Weighting};
 pub use output::{
     eval_to_record_batch, fit_batch, fit_to_record_batch, interval_mean_to_record_batch,
-    stock_to_record_batch, FitBatch,
+    stock_to_record_batch, weighted_interval_mean_to_record_batch, FitBatch,
 };
 
 /// Error returned when validating Arrow inputs or running core CSR kernels.
@@ -59,7 +59,7 @@ impl ArrowAdapterError {
                 "group_offsets must have length n_profiles + 1 (>= 2)".into()
             }
             CsrErrorKind::ColumnLengthMismatch => {
-                "top, bottom and value must have equal length".into()
+                "top, bottom, value (and density, if given) must have equal length".into()
             }
             CsrErrorKind::BdLengthMismatch => "bd must have the same length as value".into(),
             CsrErrorKind::RfLengthMismatch => "rf must have the same length as value".into(),
@@ -93,7 +93,8 @@ impl ArrowAdapterError {
                 format!("profile {}: mass_weighted needs bd and rf", err.profile)
             }
             CsrErrorKind::InconsistentFit => {
-                "inconsistent fit: segment offsets, coefficients and bounds disagree".into()
+                "inconsistent fit: segment offsets, coefficients, bounds or horizons disagree"
+                    .into()
             }
             CsrErrorKind::NonContiguousStockProfile => format!(
                 "profile {}: horizons must be contiguous and start at depth 0 for stock",

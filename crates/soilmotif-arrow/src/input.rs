@@ -8,7 +8,8 @@ use arrow_array::{
     Array, ArrayRef, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray,
 };
 use arrow_schema::DataType;
-use soilmotif_core::csr::CsrRef;
+use soilmotif_core::csr::{CsrError, CsrErrorKind, CsrRef};
+use soilmotif_core::mapping::MappingError;
 use soilmotif_core::SplineFidelity;
 
 use crate::ArrowAdapterError;
@@ -187,6 +188,60 @@ pub(crate) fn borrow_f64_column<'a>(
     }
     let arr = downcast_array::<Float64Array>(col, name, "Float64")?;
     Ok(arr.values().as_ref())
+}
+
+/// What an interval mean is weighted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weighting {
+    Depth,
+    /// `bd * (1 - rf)`: for shares of the fine earth, such as organic matter.
+    FineEarth,
+    /// `bd * (1 - rf) * (1 - om / 100)`: for shares of the mineral fine earth,
+    /// such as sand, silt and clay.
+    Mineral,
+}
+
+/// Mass per cm of each row for `weighting`, or `None` for [`Weighting::Depth`].
+///
+/// Reads the nullable `Float64` columns `bd` (g/cm³) and `rf` (0-1), and for
+/// [`Weighting::Mineral`] `om` (percent). Rows that lack one of them get NaN.
+/// [`horizons_to_csr`] refuses nulls in `bd` and `rf`, so for its fits only `om` can
+/// be null.
+pub fn horizon_density(
+    batch: &RecordBatch,
+    weighting: Weighting,
+) -> Result<Option<Vec<f64>>, ArrowAdapterError> {
+    if weighting == Weighting::Depth {
+        return Ok(None);
+    }
+    let read = |name: &'static str, high: f64| {
+        let col = downcast_array::<Float64Array>(require_column(batch, name)?, name, "Float64")?;
+        let v: Vec<f64> = col.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+        match v.iter().position(|&v| v < 0.0 || v > high) {
+            Some(row) => {
+                let ids = borrow_id_column(batch)?;
+                let new_id = |&r: &usize| ids.cmp_rows(r - 1, r) != Ordering::Equal;
+                Err(ArrowAdapterError::Core {
+                    source: CsrError {
+                        kind: CsrErrorKind::Mapping(MappingError::InvalidMass),
+                        profile: (1..=row).filter(new_id).count(),
+                    },
+                    message: format!("column '{name}' is out of range at row {row}"),
+                })
+            }
+            None => Ok(v),
+        }
+    };
+    let (mut density, rf) = (read("bd", f64::MAX)?, read("rf", 1.0)?);
+    for (d, rf) in density.iter_mut().zip(rf) {
+        *d *= 1.0 - rf;
+    }
+    if weighting == Weighting::Mineral {
+        for (d, om) in density.iter_mut().zip(read("om", 100.0)?) {
+            *d *= 1.0 - om / 100.0;
+        }
+    }
+    Ok(Some(density))
 }
 
 /// Validate a flat, sorted Arrow horizon table and borrow its `Float64` buffers
