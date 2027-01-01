@@ -60,6 +60,13 @@ fn spec_soilmotif_v1_group_roundtrip() {
     );
     assert!(meta.basis_tables.is_none());
 
+    // JSON would store this limit as null, which no reader accepts.
+    let mut unbounded = meta.clone();
+    if let Some(PropertyEntry::Scalar(soc)) = unbounded.properties.get_mut("soc") {
+        soc.vhigh = f64::INFINITY;
+    }
+    assert!(unbounded.validate().is_err());
+
     assert_eq!(
         meta.properties.get("soc"),
         Some(&PropertyEntry::Scalar(PropertySpec {

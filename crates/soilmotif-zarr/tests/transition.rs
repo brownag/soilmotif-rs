@@ -551,6 +551,13 @@ fn texture_that_no_reader_could_use_is_refused() {
                 ..TEXTURE
             },
         ),
+        (
+            "n7",
+            Texture {
+                name: "zarr.json",
+                ..TEXTURE
+            },
+        ),
         // Numbers that JSON cannot hold, and repeated parts.
         (
             "j1",

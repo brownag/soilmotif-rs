@@ -460,8 +460,9 @@ fn check_transition(
     Ok(())
 }
 
-/// Coordinate and support arrays, which a parameter array would overwrite.
-const RESERVED_ARRAYS: [&str; 7] = [
+/// Coordinate and support arrays, which a parameter array would overwrite, and the
+/// metadata file of the group.
+const RESERVED_ARRAYS: [&str; 8] = [
     "y",
     "x",
     "horizon",
@@ -469,6 +470,7 @@ const RESERVED_ARRAYS: [&str; 7] = [
     "m_max",
     "boundary_m",
     "boundary_z",
+    "zarr.json",
 ];
 
 fn collect_declared_arrays(

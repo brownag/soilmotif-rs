@@ -55,8 +55,17 @@ impl SoilmotifMetadata {
                     self.encoding
                 )));
             }
-            if let PropertyEntry::Transition(spec) = entry {
-                spec.validate(name)?;
+            match entry {
+                PropertyEntry::Transition(spec) => spec.validate(name)?,
+                // JSON has no number for infinity or NaN.
+                PropertyEntry::Scalar(spec)
+                    if !(spec.vlow.is_finite() && spec.vhigh.is_finite()) =>
+                {
+                    return Err(ZarrError::InvalidMetadata(format!(
+                        "property '{name}': vlow and vhigh must be finite"
+                    )));
+                }
+                _ => (),
             }
         }
         if let Some(tables) = &self.basis_tables {

@@ -35,7 +35,7 @@ Each entry in `properties` is a `TransitionSpec`:
 - `domain`: `{"kind": "composition", "total": 100.0}` or `{"kind": "bounded", "low": 0.0, "high": 100.0}`.
 - `arrays`: one plateau array per part in original units, then the ramp fractions at the top and at the bottom of each horizon. All are `(H, ny, nx)` and `Float32` unless a codec is set for the array.
 
-`boundary_z` is required when `H > 1`. NaN plateaus mark horizons without data. Readers rescale parts that a narrow codec rounded, so they sum to the total; a sum more than 1 % off is an error. The writer checks each profile as its codecs would store it, and refuses the store before it writes anything if the reader could not use one. `lambda` and `fidelity` have no meaning here; write `0` and `"unweighted"`. `TransitionSpec::pixel` returns a pixel as a `soilmotif_core::transition::TransitionRef`, for point values and interval means. Round query depths to `f32`, as they are stored.
+`boundary_z` is required when `H > 1`. NaN plateaus mark horizons without data. Pad `boundary_z` with `z_max`: missing or decreasing depths are refused beside data. Readers rescale parts to the total, because a narrow codec rounds them; a sum more than 1 % off is an error. The writer checks each profile as its codecs would store it, and refuses the store before it writes anything if the reader could not use one. `lambda` and `fidelity` have no meaning here; write `0` and `"unweighted"`. `TransitionSpec::pixel` returns a pixel as a `soilmotif_core::transition::TransitionRef`, for point values and interval means. Round query depths to `f32`, as they are stored.
 
 ## Sharding, Caching, and Codec Defaults
 

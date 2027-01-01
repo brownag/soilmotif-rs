@@ -237,8 +237,8 @@ impl TransitionSpec {
     }
 }
 
-/// Rescale parts to `total` if their sum is off by no more than a narrow codec
-/// can cause. `bfloat16` moves a value by up to 0.2 %.
+/// Rescale parts to `total`, because a narrow codec rounds them (`bfloat16` by up
+/// to 0.2 %). A sum more than 1 % off is an error.
 fn close_rounded(parts: &mut [f64], total: f64) -> Result<(), String> {
     let sum: f64 = parts.iter().sum();
     if !((sum - total).abs() <= 0.01 * total) {
