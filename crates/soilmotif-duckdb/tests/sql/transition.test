@@ -220,6 +220,13 @@ SELECT count(t.clay), bool_and(near(t.clay, v[3], 1e-3)) FROM read_soilmotif_tra
 ----
 1997	True
 
+# The horizon without organic matter ends above 110 cm, so the one under it still has
+# a mean, down to the exact bottom of the profile. Only the empty pixel is NULL.
+query I
+SELECT count(clay) FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_a := 110, z_b := 152.4, weighting := 'mineral', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+1999
+
 # The weights differ by more than the tolerance above, so those checks can fail.
 query I
 SELECT max(abs(sm_transition_mean(f, 0, 100, mineral)[3] - sm_transition_mean(f, 0, 100, density)[3])) > 0.1 FROM expected
@@ -235,6 +242,11 @@ statement error
 SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 30, weighting := 'mineral', organic_matter := 'texture', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
 ----
 organic matter 'texture' needs limits 0 to 100 (percent) or 0 to 1
+
+statement error
+SELECT * FROM read_soilmotif_transition('${ORIGINAL}', property := 'texture', z_b := 30, weighting := 'fine_earth', organic_matter := 'om', y_min := 44, y_max := 45, x_min := -120, x_max := -119)
+----
+organic_matter applies only to weighting 'mineral'
 
 # The horizon left out is missing only at its own depths.
 query II

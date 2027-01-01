@@ -5,8 +5,12 @@
 //! cover the depth. Only tiles that intersect the bbox are read.
 #![cfg_attr(not(feature = "extension"), allow(dead_code))]
 
+use std::collections::BTreeMap;
+
 use soilmotif_core::transition::{evaluate, interval_mean, Domain, TransitionError, TransitionRef};
-use soilmotif_zarr::{PropertyTile, SoilmotifReader, TransitionPixel, TransitionSpec};
+use soilmotif_zarr::{
+    DomainSpec, PropertyEntry, PropertyTile, SoilmotifReader, TransitionPixel, TransitionSpec,
+};
 use zarrs::storage::ReadableStorageTraits;
 
 use crate::zarr_scan::{decode_tile, BoxErr, DecodedTile, Params, Tile};
@@ -79,19 +83,24 @@ pub(crate) fn rows<S: ?Sized + ReadableStorageTraits + 'static>(
 ) -> Result<Vec<f64>, BoxErr> {
     let tile = decode_tile(r, &q.params, t)?;
     let organic = match &q.organic {
-        Some((property, spec)) => {
+        Some((property, _)) => {
             let [y, x] = [&t.y, &t.x].map(|r| r.start as u64..r.end as u64);
-            Some((spec, r.read_property_tile(property, y, x).map_err(err)?))
+            Some(r.read_property_tile(property, y, x).map_err(err)?)
         }
         None => None,
     };
-    let organic = organic.as_ref().map(|(spec, tile)| (*spec, tile));
-    tile_rows(&tile, organic, &r.y()[t.y.clone()], &r.x()[t.x.clone()], q)
+    tile_rows(
+        &tile,
+        organic.as_ref(),
+        &r.y()[t.y.clone()],
+        &r.x()[t.x.clone()],
+        q,
+    )
 }
 
 fn tile_rows(
     tile: &DecodedTile,
-    organic: Option<(&TransitionSpec, &PropertyTile)>,
+    organic: Option<&PropertyTile>,
     y: &[f64],
     x: &[f64],
     q: &Query,
@@ -114,8 +123,8 @@ fn tile_rows(
                 match q.want {
                     Want::At(z) => evaluate(&profile, &[z], &mut values),
                     Want::Mean { a, b, by_mass } => {
-                        let density = match organic {
-                            Some((spec, organic)) => {
+                        let density = match q.organic.as_ref().zip(organic) {
+                            Some(((_, spec), organic)) => {
                                 let organic = spec
                                     .pixel(&tile.support, organic, pixel, &mut organic_buffer)
                                     .map_err(|e| at_pixel(&e))?;
@@ -137,6 +146,36 @@ fn tile_rows(
     Ok(out)
 }
 
+/// The property with the organic matter, which only mineral mass needs.
+fn organic_property(
+    weighting: &str,
+    name: Option<String>,
+    properties: &BTreeMap<String, PropertyEntry>,
+) -> Result<Option<(String, TransitionSpec)>, BoxErr> {
+    if weighting != "mineral" {
+        return match name {
+            Some(_) => Err(err("organic_matter applies only to weighting 'mineral'")),
+            None => Ok(None),
+        };
+    }
+    let name = name.unwrap_or_else(|| "om".into());
+    let Some(PropertyEntry::Transition(spec)) = properties.get(&name) else {
+        return Err(err(format!(
+            "weighting 'mineral' needs organic matter, and the store has no property '{name}'"
+        )));
+    };
+    // The upper limit tells whether values are percent or fractions.
+    if ![100.0, 1.0]
+        .map(|high| DomainSpec::Bounded { low: 0.0, high })
+        .contains(&spec.domain)
+    {
+        return Err(err(format!(
+            "organic matter '{name}' needs limits 0 to 100 (percent) or 0 to 1"
+        )));
+    }
+    Ok(Some((name, spec.clone())))
+}
+
 /// Fine-earth density of each horizon, less its mean share of organic matter.
 /// NaN where the horizon has no organic matter value.
 fn mineral_density(
@@ -149,12 +188,12 @@ fn mineral_density(
     out.resize(fine_earth.len(), f64::NAN);
     if let Some((organic, _)) = organic {
         interval_mean(&organic, profile.top, profile.bottom, None, out)?;
-        let Domain::Bounded { high: all, .. } = organic.domain else {
+        let Domain::Bounded { high, .. } = organic.domain else {
             return Err(TransitionError::InvalidDomain);
         };
-        for (d, fine_earth) in out.iter_mut().zip(fine_earth) {
+        for (v, fine_earth) in out.iter_mut().zip(fine_earth) {
             // `clamp` keeps NaN, `max` would turn it into 0.
-            *d = fine_earth * (1.0 - *d / all).clamp(0.0, 1.0);
+            *v = fine_earth * (1.0 - *v / high).clamp(0.0, 1.0);
         }
     }
     Ok(())
@@ -171,9 +210,9 @@ mod vtab {
 
     use duckdb::core::{DataChunkHandle, LogicalTypeHandle, LogicalTypeId};
     use duckdb::vtab::{BindInfo, InitInfo, TableFunctionInfo, VTab};
-    use soilmotif_zarr::{DomainSpec, EncodingKind, PropertyEntry};
+    use soilmotif_zarr::{EncodingKind, PropertyEntry};
 
-    use super::{column_names, err, Query, Want, F};
+    use super::{column_names, err, organic_property, Query, Want, F};
     use crate::zarr_scan::vtab::{f64_param, str_param};
     use crate::zarr_scan::{BoxErr, Params, Source, Tile};
 
@@ -235,40 +274,22 @@ mod vtab {
         if metadata.encoding != EncodingKind::PlateauTransition {
             return Err(err("only encoding plateau_transition is supported"));
         }
-        let find = |property: &str| match metadata.properties.get(property) {
-            Some(PropertyEntry::Transition(spec)) => Ok(spec.clone()),
-            _ => {
-                let names: Vec<_> = metadata.properties.keys().map(String::as_str).collect();
-                Err(err(format!(
-                    "unknown property '{property}' (store holds {})",
-                    names.join(", ")
-                )))
-            }
+        let Some(PropertyEntry::Transition(spec)) = metadata.properties.get(&property) else {
+            let names: Vec<_> = metadata.properties.keys().map(String::as_str).collect();
+            return Err(err(format!(
+                "unknown property '{property}' (store holds {})",
+                names.join(", ")
+            )));
         };
-        let spec = find(&property)?;
         if by_mass && metadata.max_horizons > 1 && !has_mass {
             return Err(err("store lacks boundary_m, needed for weighting by mass"));
         }
-        let organic = if weighting == "mineral" {
-            let property = str_param(b, "organic_matter", "om");
-            let spec = find(&property).map_err(|_| {
-                err(format!(
-                    "weighting 'mineral' needs organic matter, and the store has no property '{property}'"
-                ))
-            })?;
-            // The upper limit tells whether values are percent or fractions.
-            if ![100.0, 1.0]
-                .map(|high| DomainSpec::Bounded { low: 0.0, high })
-                .contains(&spec.domain)
-            {
-                return Err(err(format!(
-                    "organic matter '{property}' needs limits 0 to 100 (percent) or 0 to 1"
-                )));
-            }
-            Some((property, spec))
-        } else {
-            None
-        };
+        let spec = spec.clone();
+        let organic = b
+            .get_named_parameter("organic_matter")
+            .filter(|v| !v.is_null())
+            .map(|v| v.to_string());
+        let organic = organic_property(&weighting, organic, &metadata.properties)?;
         for name in column_names(&spec.parts)? {
             b.add_result_column(name, LogicalTypeId::Double.into());
         }
@@ -359,10 +380,8 @@ mod vtab {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use soilmotif_core::transition::Scale;
-    use soilmotif_zarr::{DomainSpec, ScaleKind, SupportTile, WidthSource};
+    use soilmotif_zarr::{ScaleKind, SupportTile, WidthSource};
 
     use super::*;
 
@@ -453,6 +472,42 @@ mod tests {
         }
         mineral_density(&texture, &[0.5, 1.5], None, &mut out).unwrap();
         assert!(out.len() == 2 && out.iter().all(|d| d.is_nan()));
+    }
+
+    #[test]
+    fn only_mineral_mass_takes_an_organic_matter_property() {
+        let entry = |low, high| {
+            PropertyEntry::Transition(TransitionSpec {
+                units: String::new(),
+                parts: vec!["om".into()],
+                domain: DomainSpec::Bounded { low, high },
+                scale: ScaleKind::Original,
+                width_source: WidthSource::Assumed,
+                replacement: None,
+                arrays: vec![],
+            })
+        };
+        let store = BTreeMap::from([
+            ("om".to_string(), entry(0.0, 100.0)),
+            ("share".to_string(), entry(0.0, 1.0)),
+            ("ph".to_string(), entry(0.0, 14.0)),
+        ]);
+        let find = |weighting, name: Option<&str>| {
+            organic_property(weighting, name.map(String::from), &store)
+                .map(|found| found.map(|(name, _)| name))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(find("mineral", None), Ok(Some("om".into())));
+        assert_eq!(find("mineral", Some("share")), Ok(Some("share".into())));
+        assert_eq!(find("fine_earth", None), Ok(None));
+        for (weighting, name, message) in [
+            ("mineral", "ph", "needs limits"),
+            ("mineral", "humus", "no property 'humus'"),
+            ("fine_earth", "om", "only to weighting 'mineral'"),
+            ("depth", "om", "only to weighting 'mineral'"),
+        ] {
+            assert!(find(weighting, Some(name)).unwrap_err().contains(message));
+        }
     }
 
     #[test]
