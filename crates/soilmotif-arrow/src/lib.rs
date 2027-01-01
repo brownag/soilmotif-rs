@@ -92,10 +92,10 @@ impl ArrowAdapterError {
             CsrErrorKind::MissingMassColumns => {
                 format!("profile {}: mass_weighted needs bd and rf", err.profile)
             }
-            CsrErrorKind::InconsistentFit => format!(
-                "profile {}: inconsistent fit: segment offsets, coefficients, bounds or horizons disagree",
-                err.profile
-            ),
+            CsrErrorKind::InconsistentFit => {
+                "inconsistent fit: segment offsets, coefficients, bounds or horizons disagree"
+                    .into()
+            }
             CsrErrorKind::NonContiguousStockProfile => format!(
                 "profile {}: horizons must be contiguous and start at depth 0 for stock",
                 err.profile
