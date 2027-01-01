@@ -419,7 +419,7 @@ impl TransitionBatch {
         }
     }
 
-    fn metadata(&self) -> HashMap<String, String> {
+    fn metadata(&self, assumed_widths: bool) -> HashMap<String, String> {
         let o = &self.options;
         let scale = match o.scale {
             Scale::Original => "original",
@@ -429,8 +429,7 @@ impl TransitionBatch {
             ("soilmotif.scale".to_string(), scale.to_string()),
             ("soilmotif.width".to_string(), o.relative_width.to_string()),
         ]);
-        let requested = self.requested_below.iter().flatten();
-        if requested.clone().all(|w| w.is_nan()) {
+        if assumed_widths {
             out.insert("soilmotif.width_source".to_string(), "assumed".to_string());
         }
         if let Some(r) = &self.replacement {
@@ -452,7 +451,7 @@ impl TransitionBatch {
     /// `width_below_requested` (cm) to find narrowed transitions. `overshoot` is
     /// described in [`soilmotif_core::transition::overshoot`]. Schema metadata
     /// records the scale, the relative width and any replacement values. Its
-    /// `soilmotif.width_source` is `assumed` if the table gives no `width_below`.
+    /// `soilmotif.width_source` is `assumed` if no transition has a `width_below`.
     pub fn to_record_batch(&self) -> Result<RecordBatch, TransitionBatchError> {
         let (n, parts) = (self.batch.num_rows(), self.options.parts.len());
         let ids = require_column(&self.batch, "id")?;
@@ -473,12 +472,15 @@ impl TransitionBatch {
                 }
             }
         }
+        let given = |i: usize| self.requested_below.as_ref().map(|w| w[self.rows[i]]);
+        let assumed = !(0..self.rows.len())
+            .any(|i| next[i].is_some() && given(i).is_some_and(|w| !w.is_nan()));
         let relative = self.options.relative_width;
         let width =
             |i: usize| next[i].map_or(f64::NAN, |j| self.lower[i] * h(i) + self.upper[j] * h(j));
         let requested = |i: usize| {
             let Some(j) = next[i] else { return f64::NAN };
-            match self.requested_below.as_ref().map(|w| w[self.rows[i]]) {
+            match given(i) {
                 Some(w) if !w.is_nan() => w,
                 _ => relative * (h(i) + h(j)) / 2.0,
             }
@@ -508,7 +510,7 @@ impl TransitionBatch {
         push("width_below", &width);
         push("width_below_requested", &requested);
         push("overshoot", &|i| self.overshoot[i]);
-        let schema = Schema::new(fields).with_metadata(self.metadata());
+        let schema = Schema::new(fields).with_metadata(self.metadata(assumed));
         Ok(RecordBatch::try_new(Arc::new(schema), columns)?)
     }
 

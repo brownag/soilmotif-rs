@@ -175,12 +175,16 @@ fn widths_without_a_column_are_marked_as_assumed() {
         .collect();
     let without = batch.project(&keep).unwrap();
     assert_eq!(source(&without).as_deref(), Some("assumed"));
-    // A column without a value gives no width either.
-    let mut columns = batch.columns().to_vec();
-    let i = batch.schema().index_of("width_below").unwrap();
-    columns[i] = f64s(vec![None; batch.num_rows()]);
-    let nulls = RecordBatch::try_new(batch.schema(), columns).unwrap();
-    assert_eq!(source(&nulls).as_deref(), Some("assumed"));
+    // No value, or only one where no transition is drawn (see row 0 below).
+    for first in [None, Some(5.0)] {
+        let mut columns = batch.columns().to_vec();
+        let i = batch.schema().index_of("width_below").unwrap();
+        let mut widths = vec![None; batch.num_rows()];
+        widths[0] = first;
+        columns[i] = f64s(widths);
+        let unused = RecordBatch::try_new(batch.schema(), columns).unwrap();
+        assert_eq!(source(&unused).as_deref(), Some("assumed"));
+    }
 }
 
 #[test]
